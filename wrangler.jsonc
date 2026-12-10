@@ -1,0 +1,18 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "offline-pay",
+  "main": "src/index.js",
+  "compatibility_date": "2026-09-01",
+  "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": ["/api/*"] },
+  "d1_databases": [
+    { "binding": "DB", "database_name": "offline-db", "database_id": "00000000-0000-0000-0000-000000000000", "migrations_dir": "migrations" }
+  ],
+  // amounts are in ngwee (100 ngwee = K1)
+  "vars": {
+    "STARTING_BALANCE": "100000",
+    "MAX_HELD": "50000",
+    "MAX_PER_PAYMENT": "20000",
+    "ALLOWANCE_HOURS": "24",
+    "SYNC_GRACE_HOURS": "72"
+  }
+}

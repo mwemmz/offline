@@ -1,0 +1,33 @@
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; font: 16px/1.4 system-ui, sans-serif; background: #f3f5f4; color: #14211f; }
+header { display: flex; justify-content: space-between; align-items: center; padding: 14px 16px; background: #0f3d3e; color: #fff; }
+main { max-width: 440px; margin: 0 auto; padding: 0 14px 40px; }
+.demo { margin: 0; padding: 6px; text-align: center; background: #ffe9a8; font-size: 13px; }
+.pill { font-size: 12px; padding: 3px 10px; border-radius: 99px; background: #5b6b69; }
+.pill.on { background: #1d8a52; } .pill.off { background: #b4452f; }
+.card { background: #fff; border-radius: 14px; padding: 14px; margin: 12px 0; box-shadow: 0 1px 3px #0001; }
+.balance { display: flex; justify-content: space-between; }
+.balance div { display: flex; flex-direction: column; }
+.balance div + div { text-align: right; }
+.balance b { font-size: 26px; }
+small { color: #5b6b69; }
+label { display: block; margin-bottom: 8px; }
+input, textarea { display: block; width: 100%; margin-top: 4px; padding: 11px; border: 1px solid #c5d0ce; border-radius: 10px; font: inherit; }
+textarea { font: 12px monospace; margin-bottom: 8px; }
+button { width: 100%; padding: 12px; border: 0; border-radius: 10px; background: #0f3d3e; color: #fff; font: inherit; cursor: pointer; margin-top: 4px; }
+button:disabled { opacity: .5; }
+button.link { background: none; color: #0f3d3e; text-decoration: underline; }
+nav { display: flex; gap: 6px; }
+nav button { background: #dce4e2; color: #14211f; }
+nav button.on { background: #0f3d3e; color: #fff; }
+h1, h2 { font-size: 19px; margin: 12px 0 8px; }
+details { margin-top: 10px; }
+.big { font-size: 20px; text-align: center; }
+.warn { background: #fde0da; border-radius: 10px; padding: 10px; }
+ul { list-style: none; padding: 0; }
+li { display: flex; justify-content: space-between; gap: 8px; background: #fff; border-radius: 10px; padding: 10px; margin-bottom: 6px; }
+dialog { border: 0; border-radius: 16px; width: min(92vw, 400px); padding: 14px; text-align: center; }
+dialog::backdrop { background: #000a; }
+canvas, video { width: 100%; height: auto; }
+#toast { position: fixed; left: 14px; right: 14px; bottom: 14px; margin: auto; max-width: 420px; padding: 12px; border-radius: 10px; background: #14211f; color: #fff; text-align: center; z-index: 10; }
