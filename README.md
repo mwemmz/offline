@@ -28,11 +28,17 @@ With `npm run dev` running:
     npm run test:browser              # two "phones" with the network switched off
 
 ## Deploy to Cloudflare
+One-time, from a computer with Node (the build server cannot do these):
+
+    npm install
     npx wrangler login
-    npx wrangler d1 create offline-db     # copy the database_id into wrangler.jsonc
-    npm run db:remote
-    npm run deploy
-    npm run keys:remote                   # run once; a new key breaks wallets already loaded
+    npx wrangler d1 create offline-db     # copy the database_id into wrangler.jsonc, commit, push
+    npm run db:remote                     # creates the tables
+    npm run keys:remote                   # server signing secret; run once (a new key breaks loaded wallets)
+
+If the repo is connected in the Cloudflare dashboard (Workers Builds), the push then deploys it.
+The worker name in `wrangler.jsonc` must match the Cloudflare project name (`offline`).
+To deploy by hand instead: `npm run deploy`.
 
 Open the `workers.dev` address on two phones. Camera scanning needs HTTPS, which that address has.
 Each phone must open the app and log in while online before it can work offline.
