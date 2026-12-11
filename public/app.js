@@ -5,6 +5,20 @@ import {
 } from './protocol.js';
 
 const $ = (id) => document.getElementById(id);
+
+// Skins from the design spec. Saved per device. The font loads without blocking the page.
+const SKINS = ['ember', 'volt', 'honey', 'fresh'];
+const THEME_COLOR = { ember: '#141416', volt: '#0f1010', honey: '#ebe9e4', fresh: '#e9f4ee' };
+function setSkin(name) {
+  document.documentElement.dataset.skin = name;
+  document.querySelector('meta[name=theme-color]')?.setAttribute('content', THEME_COLOR[name]);
+  try { localStorage.setItem('skin', name); } catch {}
+}
+let savedSkin = 'ember';
+try { savedSkin = localStorage.getItem('skin') || 'ember'; } catch {}
+setSkin(SKINS.includes(savedSkin) ? savedSkin : 'ember');
+$('font').onload = () => { $('font').media = 'all'; };
+$('theme').onclick = () => setSkin(SKINS[(SKINS.indexOf(document.documentElement.dataset.skin) + 1) % SKINS.length]);
 const kwacha = (n) => `K${(n / 100).toFixed(2)}`;
 const toNgwee = (v) => Math.round(Number(v) * 100);
 const seconds = () => Math.floor(Date.now() / 1000);
@@ -76,8 +90,12 @@ async function render() {
   $('who').textContent = `${user.name} · ${user.phone}`;
   $('balance').textContent = kwacha(user.balance);
   $('offline').textContent = kwacha(live ? wallet.cert.limit - wallet.spent : 0);
-  $('expiry').textContent = live ? `until ${new Date(wallet.cert.expires * 1000).toLocaleString()}` : 'not loaded';
+  $('expiry').textContent = live ? '' : 'not loaded';
   $('flag').hidden = !user.flagged;
+  $('avatar').textContent = user.name.slice(0, 1).toUpperCase();
+  $('hello').textContent = 'Hi,';
+  $('title').textContent = user.name;
+  $('ring').style.strokeDashoffset = live ? 264 * (1 - (wallet.cert.limit - wallet.spent) / wallet.cert.limit) : 264;
   $('show-last').hidden = !wallet?.last;
 
   const inbox = (await store.get(key('inbox'))) || [];
@@ -200,7 +218,7 @@ $('auth-form').onsubmit = guard(async (event) => {
 });
 
 document.querySelector('nav').onclick = (event) => {
-  const tab = event.target.dataset.tab;
+  const tab = event.target.closest('[data-tab]')?.dataset.tab;
   if (!tab) return;
   document.querySelectorAll('nav button').forEach((b) => b.classList.toggle('on', b.dataset.tab === tab));
   document.querySelectorAll('[data-panel]').forEach((p) => (p.hidden = p.dataset.panel !== tab));

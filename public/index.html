@@ -3,15 +3,19 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0f3d3e">
+  <meta name="theme-color" content="#141416">
   <title>Offline Pay (demo)</title>
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/icon.svg">
   <link rel="stylesheet" href="/style.css">
+  <link id="font" rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Urbanist:wght@500..800&display=swap" media="print">
 </head>
 <body>
   <header>
-    <strong>Offline Pay</strong>
+    <div class="brand">
+      <div class="avatar" id="avatar">K</div>
+      <div><small id="hello">Offline Pay</small><strong id="title">Pay anywhere</strong></div>
+    </div>
     <span id="net" class="pill">checking…</span>
   </header>
   <p class="demo">Demo only. No real money.</p>
@@ -19,6 +23,7 @@
   <main>
     <section id="auth" hidden>
       <h1 id="auth-title">Log in</h1>
+      <small>Pay a shop even when the network is down.</small>
       <form id="auth-form">
         <label id="name-row" hidden>Name <input name="name" maxlength="30" autocomplete="name"></label>
         <label>Phone number <input name="phone" inputmode="tel" autocomplete="username" required></label>
@@ -29,16 +34,20 @@
     </section>
 
     <section id="app" hidden>
-      <div class="card balance">
+      <div class="hero">
         <div><small id="who"></small><b id="balance"></b><small>main balance</small></div>
-        <div><small>offline wallet</small><b id="offline"></b><small id="expiry"></small></div>
+        <div class="ring" aria-label="Offline wallet">
+          <svg viewBox="0 0 100 100"><circle class="bg" cx="50" cy="50" r="42"/><circle class="fg" id="ring" cx="50" cy="50" r="42" stroke-dasharray="264" stroke-dashoffset="264"/></svg>
+          <div><b id="offline"></b><small>offline</small><small id="expiry"></small></div>
+        </div>
       </div>
       <p id="flag" class="warn" hidden>Offline payments are blocked on this account: the same money was spent twice.</p>
 
-      <nav>
-        <button data-tab="pay" class="on">Pay</button>
-        <button data-tab="receive">Get paid</button>
-        <button data-tab="activity">Activity</button>
+      <nav aria-label="Main">
+        <button data-tab="pay" class="on"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h18v10H3z"/><path d="M3 11h18"/></svg><span>Pay</span></button>
+        <button data-tab="receive"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0l-4-4m4 4l4-4"/><path d="M4 19h16"/></svg><span>Get paid</span></button>
+        <button data-tab="activity"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg><span>Activity</span></button>
+        <button id="theme" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 000 18z" fill="currentColor"/></svg><span>Theme</span></button>
       </nav>
 
       <div data-panel="pay">

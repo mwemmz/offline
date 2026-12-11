@@ -1,5 +1,5 @@
 // Cache the app so it opens with no network. Bump the version when files change.
-const CACHE = 'offline-pay-v1';
+const CACHE = 'offline-pay-v2';
 const FILES = ['/', '/app.js', '/protocol.js', '/store.js', '/style.css', '/icon.svg',
   '/manifest.webmanifest', '/vendor/qrcode.js', '/vendor/jsqr.js'];
 
