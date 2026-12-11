@@ -5,7 +5,7 @@
   "compatibility_date": "2026-09-01",
   "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": ["/api/*"] },
   "d1_databases": [
-    { "binding": "DB", "database_name": "offline-db", "database_id": "00000000-0000-0000-0000-000000000000", "migrations_dir": "migrations" }
+    { "binding": "DB", "database_name": "offline-db", "migrations_dir": "migrations" }
   ],
   // amounts are in ngwee (100 ngwee = K1)
   "vars": {
