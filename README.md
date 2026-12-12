@@ -11,17 +11,26 @@ Pay a merchant when neither phone has a connection. The money settles later.
 4. **Later:** whichever side gets a connection first uploads it. It is paid once, however often it is sent.
 
 ## What is in the app
+**Demo shops:** ten shops are created automatically the first time the app runs (groceries, a chicken takeaway,
+a pharmacy, an airtime hub, a fresh market, a barber, hardware, a bakery, print and stationery, a juice bar). Each has
+its own icon, colour, tagline, opening hours, rating and order count, and products with icons, "Popular" and "New"
+badges, stock counts and some sold-out items. Their orders move along by themselves (preparing, then ready), and
+you pay a ready order from your own phone, so one person can try the whole flow alone. They are accounts nobody can
+log in to. Set `DEMO_SHOPS` to `"false"` in `wrangler.jsonc` to hide them before a real pilot.
+
 **Customer**
-- **Shops:** a directory of shops with search and favourites. Open a shop to see its menu (sold-out items are marked),
-  build a basket, add a note and *Place order*. You pay when you collect.
-- **My orders:** live status (sent, being prepared, ready, collected), cancel a new order, or *Order again* in one tap.
+- **Shops:** a directory with search, category chips, sorting (A–Z, top rated, quickest, busiest), favourites and a
+  *Surprise me* dice. Open a shop to see its figures, menu and badges (sold-out items are marked); tap a row to add it,
+  add a note and *Place order*. You pay when you collect.
+- **My orders:** a progress bar (sent, preparing, ready, collected), *Cancel* for a new order, *Order again* in one tap,
+  and *Pay K..* for a ready demo order.
 - **Pay:** load an offline wallet, scan the shop's code, pay with no network. Works for orders and for walk-in sales.
 - **Activity:** statement with this month's totals, filters (sent, received, problems), a *By shop* view, and a shareable
   receipt for every payment, including the items.
 - **Me:** personal limits (never higher than the server's caps), colours, log out.
 
 **Shop**
-- **Sell:** set up a shop with products and prices. Counter sales: tap items, *Charge*. It works offline.
+- **Sell:** set up a shop with a name, tagline, category and icon, then products with prices and icons. Counter sales: tap items, *Charge*. It works offline.
 - **Orders queue:** incoming orders with *Start*, *Ready*, *Cancel* and *Collect K..*. *Collect* shows the code for that
   order; when the customer's payment is accepted the order is completed, even with no network on either phone.
 - **Open/closed** switch, **stock counts** (drop on every sale and order) and a **sold-out** toggle.

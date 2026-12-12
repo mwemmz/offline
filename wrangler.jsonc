@@ -15,6 +15,9 @@
     "ALLOWANCE_HOURS": "24",
     "SYNC_GRACE_HOURS": "72",
     // phone numbers (comma separated) that can open /admin, written exactly as they signed up
-    "ADMIN_PHONES": ""
+    "ADMIN_PHONES": "",
+    // demo shops fill the directory; set to "false" to hide them before a real pilot
+    "DEMO_SHOPS": "true",
+    "DEMO_STEP_SECONDS": "12"
   }
 }

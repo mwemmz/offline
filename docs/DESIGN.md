@@ -59,6 +59,15 @@ No blockchain: a provider like a mobile money operator already keeps the ledger.
 | Helpers | `staff` table. A helper's `/api/me` has a `till` section (menu and open state) but no balance, takings or staff list. A helper may upload payments for the shop. |
 | End of day | Counts payments by the day they reached the server (Lusaka time, UTC+2). Payments still waiting on a phone are not in yet. One saved record per shop per day. |
 
+## Demo shops
+| Part | How it works |
+| --- | --- |
+| Data | `src/demo.js`. Names, areas, taglines, hours, ratings, base order counts, products with icons, tags and stock. |
+| Seeding | On the Worker's first request after a start. Every insert skips what already exists, so it is safe to repeat. Accounts use phones like `DEMO-01`, which cannot be registered or logged in to. |
+| Switch | `DEMO_SHOPS=false` hides them from the directory and stops seeding. Admin numbers and lists never include them. |
+| Demo orders | `DEMO_STEP_SECONDS` (12 live): an order moves placed, preparing, ready by itself when its owner next loads their orders. The customer then pays it from their own phone; their own payment settles the order. |
+| Look | `public/catalog.js` has the categories and icon lists used by both the Worker (validation) and the app (pickers). A shop without a colour gets one from its name. |
+
 ## Known gaps before real use
 - Registration is open to anyone with the link. Fine for play money, not for a wider pilot.
 - Admin has no second factor; it relies on the admin's normal login.

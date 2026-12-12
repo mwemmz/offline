@@ -216,7 +216,7 @@ test('a helper can run the till for a shop but never sees its money', async () =
   assert.equal(view.till.name, 'Till Shop');
   assert.equal(view.till.products[0].name, 'Bread');
   assert.equal(view.shop, null);
-  assert.deepEqual(Object.keys(view.till).sort(), ['area', 'isOpen', 'name', 'ownerId', 'products']);        // no balance, no staff list
+  assert.deepEqual(Object.keys(view.till).sort(), ['area', 'category', 'icon', 'isOpen', 'name', 'ownerId', 'products', 'tagline']);        // no balance, no staff list
   assert.equal(view.user.name, 'Helper');                                                                      // they only see their own account
 
   const pay = await wallet(customer, 20000);
@@ -252,4 +252,59 @@ test('counter sale items drop stock once and feed the end-of-day close', async (
   assert.equal(closed.closing.cash, 4000);
   assert.equal(closed.recent[0].app_total, 3500);
   await call('close', { cash: -5 }, owner.cookie, 400);
+});
+
+// ---- Demo shops ------------------------------------------------------------
+test('demo shops fill the directory with distinct shops, icons and figures', async () => {
+  const user = await account('Demo Visitor');
+  const { shops } = await call('shops', null, user.cookie, 200);
+  const demos = shops.filter((s) => s.demo);
+  assert.ok(demos.length >= 10, `expected 10 demo shops, got ${demos.length}`);
+  assert.equal(new Set(demos.map((s) => s.name)).size, demos.length);
+  assert.equal(new Set(demos.map((s) => s.hue)).size, demos.length);          // each has its own colour
+  for (const s of demos) {
+    assert.ok(s.icon && s.tagline && s.category && s.hours && s.rating >= 4 && s.orders > 100, s.name);
+  }
+  assert.ok(demos.some((s) => !s.isOpen));                                    // at least one is closed, for variety
+  const bakery = demos.find((s) => s.name === 'Lusaka Bakery & Coffee');
+  const view = await call(`shop/view?id=${bakery.id}`, null, user.cookie, 200);
+  assert.ok(view.products.length >= 7 && view.products.every((p) => p.icon));
+  assert.ok(view.products.some((p) => p.tag === 'Popular'));
+  const grocer = demos.find((s) => s.name === 'Mama Bwalya Groceries');
+  const g = await call(`shop/view?id=${grocer.id}`, null, user.cookie, 200);
+  assert.equal(g.products.find((p) => p.name === 'Rice 2kg').soldOut, true);  // sold-out state is shown
+  assert.equal(g.products.find((p) => p.name === 'Mealie meal 10kg').left, null);   // plenty in stock: no "left" badge
+  assert.equal(view.products.find((p) => p.name === 'Birthday cake').left, 2);        // nearly gone: shows "2 left"
+  // Demo accounts cannot be logged into, and they stay out of the admin numbers.
+  await call('login', { phone: 'DEMO-01', pin: '123456' }, null, 400);
+});
+
+test('an order at a demo shop moves along by itself and the customer can pay it alone', async () => {
+  const user = await account('Solo Tester');
+  const { shops } = await call('shops', null, user.cookie, 200);
+  const shop = shops.find((s) => s.name === 'Kamwala Fresh Market');
+  const view = await call(`shop/view?id=${shop.id}`, null, user.cookie, 200);
+  const rape = view.products.find((p) => p.name === 'Rape bundle');
+  const placed = await call('order', { shopId: shop.id, items: [{ id: rape.id, qty: 2 }] }, user.cookie, 201);
+  assert.equal(placed.total, 1200);
+  assert.equal((await call('orders', null, user.cookie, 200)).mine[0].status, 'placed');
+
+  // Demo orders move on by themselves (the tests run with a 1 second step).
+  await new Promise((r) => setTimeout(r, 1200));
+  assert.equal((await call('orders', null, user.cookie, 200)).mine[0].status, 'preparing');
+  await new Promise((r) => setTimeout(r, 1200));
+  const ready = (await call('orders', null, user.cookie, 200)).mine[0];
+  assert.equal(ready.status, 'ready');
+  assert.equal(ready.demo, true);
+  assert.equal(ready.icon, '🥬');
+
+  // Nobody runs the demo till, so the customer pays it themselves: their own payment settles the order.
+  const device = await newDeviceKey();
+  const loaded = await call('allowance', { amount: 5000, deviceKey: device.publicKey }, user.cookie, 201);
+  const cert = readCert(JSON.parse(Buffer.from(unb64u(loaded.cert.split('.')[0]))));
+  const payment = await makePayment(device.privateKey, loaded.cert, {
+    certId: cert.certId, seq: 1, merchantId: shop.id, amount: 1200, requestId: `o${placed.id}`, time: Math.floor(Date.now() / 1000),
+  });
+  assert.equal((await call('settle', { payment }, user.cookie, 200)).status, 'paid');
+  assert.equal((await call('orders', null, user.cookie, 200)).mine[0].status, 'collected');
 });

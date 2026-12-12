@@ -4,6 +4,7 @@ import {
   makePayment, verifyPayment, importPublicJwk,
 } from './protocol.js';
 import { initMarket } from './market.js';
+import { CATEGORIES, SHOP_ICONS, PRODUCT_ICONS } from './catalog.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -224,7 +225,7 @@ function renderShop() {
   $('shop').hidden = !shop;
   $('request-form').hidden = !!session.till;
   if (!shop) return;
-  $('shop-name').textContent = shop.area ? `${shop.name} · ${shop.area}` : shop.name;
+  $('shop-name').textContent = `${shop.icon || '🏪'} ${shop.area ? `${shop.name} · ${shop.area}` : shop.name}`;
   $('shop-edit').hidden = !owner;
   $('owner-tools').hidden = !owner;
   $('till-note').hidden = owner;
@@ -243,7 +244,7 @@ function renderShop() {
     const qty = basket[p.id] || 0;
     li.classList.toggle('picked', qty > 0);
     const label = document.createElement('span');
-    label.append(p.name, Object.assign(document.createElement('small'), {
+    label.append(`${p.icon || '🛍️'} ${p.name}`, Object.assign(document.createElement('small'), {
       textContent: kwacha(p.price) + (out ? ' · sold out' : p.stock !== null ? ` · ${p.stock} left` : ''),
     }));
     const step = document.createElement('span');
@@ -295,6 +296,9 @@ function openShopEditor() {
   const shop = session.shop;
   $('shop-form').name.value = shop?.name || '';
   $('shop-form').area.value = shop?.area || '';
+  $('shop-form').tagline.value = shop?.tagline || '';
+  $('shop-form').category.value = shop?.category || '';
+  $('shop-form').icon.value = shop?.icon || '';
   renderProductEditor();
   $('shop-dialog').showModal();
 }
@@ -316,7 +320,7 @@ function renderProductEditor() {
     stock.onchange = () => edit(p, { stock: stock.value === '' ? null : Math.max(0, Math.floor(Number(stock.value))) })();
     const btn = (text, onclick, cls = 'mini') => Object.assign(document.createElement('button'), { type: 'button', className: cls, textContent: text, onclick, ariaLabel: `${text} ${p.name}` });
     const name = document.createElement('span');
-    name.append(`${p.name} · ${kwacha(p.price)}`, Object.assign(document.createElement('small'), { textContent: soldOut(p) ? 'Sold out' : p.stock !== null ? `${p.stock} in stock` : 'In stock, no count' }));
+    name.append(`${p.icon || '🛍️'} ${p.name} · ${kwacha(p.price)}`, Object.assign(document.createElement('small'), { textContent: soldOut(p) ? 'Sold out' : p.stock !== null ? `${p.stock} in stock` : 'In stock, no count' }));
     const actions = document.createElement('span');
     actions.className = 'actions';
     actions.append(stock, btn(p.available ? 'Sold out' : 'Back in', edit(p, { available: !p.available })),
@@ -346,16 +350,24 @@ $('shop-edit').onclick = openShopEditor;
 $('shop-close').onclick = () => $('shop-dialog').close();
 $('shop-form').onsubmit = guard(async (event) => {
   const f = event.target;
-  await saveSession(await api('shop', { name: f.name.value, area: f.area.value }));
+  await saveSession(await api('shop', { name: f.name.value, area: f.area.value, tagline: f.tagline.value, category: f.category.value, icon: f.icon.value }));
   renderProductEditor();
   toast('Shop saved');
 });
 $('product-form').onsubmit = guard(async (event) => {
   const f = event.target;
-  await saveSession(await api('product', { name: f.name.value, price: toNgwee(f.price.value) }));
+  await saveSession(await api('product', { name: f.name.value, price: toNgwee(f.price.value), icon: f.icon.value }));
   f.reset();
   renderProductEditor();
 });
+
+// Pickers for the shop's look and for product icons.
+const fillSelect = (select, values, blank) => {
+  select.replaceChildren(...[blank, ...values].filter(Boolean).map((v) => Object.assign(document.createElement('option'), { value: v === blank ? '' : v, textContent: v })));
+};
+fillSelect($('shop-form').category, CATEGORIES, 'Choose…');
+fillSelect($('shop-form').icon, SHOP_ICONS, '🏪');
+fillSelect($('product-form').icon, PRODUCT_ICONS, '🛍️');
 
 // ---- Me: limits and admin link
 function renderMe() {
@@ -557,6 +569,11 @@ $('confirm-pay').onclick = guard(async () => {
     return payment;
   });
   await render();
+  if (market.orderFor(request.requestId)?.demo) {
+    toast('Paid. The order shows as collected once it syncs.');
+    if (navigator.onLine) sync();
+    return;
+  }
   showCode(`Show this to ${request.name}`, text);
   if (navigator.onLine) sync();
 });
@@ -609,8 +626,14 @@ $('logout').onclick = guard(async () => {
   await render();
 });
 
+// A demo shop has nobody to show a code, so the customer pays the order from their own phone.
+function payNow(order) {
+  document.querySelector('nav [data-tab=pay]').click();
+  useRequest(makeRequest({ merchantId: order.shopId, name: order.shop, amount: order.total, requestId: `o${order.id}` }));
+}
+
 const market = initMarket({
-  $, api, toast, kwacha, guard, store, key, session: () => session, startRequest,
+  $, api, toast, kwacha, guard, store, key, session: () => session, startRequest, payNow,
 });
 
 window.addEventListener('online', sync);

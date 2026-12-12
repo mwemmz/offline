@@ -1,6 +1,6 @@
 // Cache the app so it opens with no network. Bump the version when files change.
-const CACHE = 'offline-pay-v4';
-const FILES = ['/', '/app.js', '/protocol.js', '/market.js', '/store.js', '/style.css', '/icon.svg',
+const CACHE = 'offline-pay-v5';
+const FILES = ['/', '/app.js', '/protocol.js', '/market.js', '/catalog.js', '/store.js', '/style.css', '/icon.svg',
   '/manifest.webmanifest', '/vendor/qrcode.js', '/vendor/jsqr.js'];
 
 self.addEventListener('install', (e) => {

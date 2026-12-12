@@ -178,6 +178,50 @@ await customer.page.click('#my-orders li:has-text("Collected") button:has-text("
 await customer.page.waitForSelector('#shop-view[open] li.picked');   // repeat order pre-fills the basket
 await customer.page.click('#sv-close');
 
+// ---- One person, no shop phone: demo shops are browsable, orders move along, and the customer pays alone
+const solo = await phone('Solo Visitor');
+await solo.page.fill('#load-form input', '200');
+await solo.page.click('#load-form button');
+await solo.page.waitForFunction(() => document.querySelector('#offline').textContent === 'K200.00');
+await solo.page.click('[data-tab=shops]');
+await solo.page.waitForSelector('#shops li:has-text("Lusaka Bakery & Coffee")');
+assert.ok(await solo.page.locator('#shops li.shopcard').count() >= 10);
+await solo.page.click('#shop-cats button:has-text("Health")');                  // category chips filter
+assert.equal(await solo.page.locator('#shops li.shopcard').count(), 1);
+assert.match(await solo.page.textContent('#shops li.shopcard'), /Kabwata Pharmacy/);
+await solo.page.click('#shop-cats button:has-text("Food & drink")');
+await solo.page.click('[data-sort=rating]');                                    // top rated first
+assert.match(await solo.page.locator('#shops li.shopcard').first().textContent(), /Lusaka Bakery & Coffee/);
+await solo.page.click('#shop-cats button:has-text("All")');
+await solo.page.fill('#shop-search', 'kamwala');
+await solo.page.click('#shops li:has-text("Kamwala Fresh Market")');
+await solo.page.waitForSelector('#shop-view[open]');
+assert.match(await solo.page.textContent('#sv-figs'), /★ 4\.5/);
+await solo.page.click('#sv-products li:has-text("Rape bundle")');             // tapping a row adds one
+await solo.page.click('#sv-products li:has-text("Rape bundle")');
+await solo.page.click('#sv-products li:has-text("Mangoes")');
+assert.match(await solo.page.textContent('#sv-order'), /3 items · K37\.00/);
+if (process.env.SHOT) await solo.page.screenshot({ path: `${process.env.SHOT}-view.png` });
+await solo.page.click('#sv-order');
+await solo.page.waitForSelector('#my-orders li:has-text("Sent to the shop")');
+// the demo shop prepares the order by itself (1 second steps in tests)
+await solo.page.waitForSelector('#my-orders li:has-text("Ready to collect")', { timeout: 15000 }).catch(async () => {
+  await solo.page.click('[data-tab=activity]'); await solo.page.click('#sync'); await solo.page.click('[data-tab=shops]');
+  await solo.page.waitForSelector('#my-orders li:has-text("Ready to collect")', { timeout: 15000 });
+});
+if (process.env.SHOT) await solo.page.screenshot({ path: `${process.env.SHOT}-solo-orders.png` });
+await solo.page.click('#my-orders li button:has-text("Pay K37.00")');
+assert.match(await solo.page.textContent('#confirm-text'), /Pay K37\.00 to Kamwala Fresh Market for order #\d+\?/);
+await solo.page.click('#confirm-pay');
+await solo.page.waitForSelector('#toast:has-text("Paid")');
+await solo.page.click('[data-tab=shops]');
+await solo.page.waitForSelector('#my-orders li:has-text("Collected")', { timeout: 15000 });
+await solo.page.click('[data-tab=activity]');
+await solo.page.waitForSelector('li:has-text("-K37.00 · paid")');
+await solo.page.click('li:has-text("-K37.00")');
+assert.match(await solo.page.textContent('#receipt-rows'), /2 × Rape bundle, 1 × Mangoes \(4\)/);
+await solo.page.click('#receipt-close');
+
 // A normal account is refused by the admin page.
 await customer.context.setOffline(false);
 await customer.page.goto(`${BASE}/admin`);
