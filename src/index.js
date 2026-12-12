@@ -1,3 +1,4 @@
+import { SCHEMA } from './schema.js';
 import { b64u, unb64u, randomId, signCert, verifyPayment, importPrivate, importPublicJwk } from '../public/protocol.js';
 
 const enc = new TextEncoder();
@@ -22,11 +23,34 @@ async function hashPin(pin, salt) {
     { name: 'PBKDF2', hash: 'SHA-256', salt: unb64u(salt), iterations: 100000 }, key, 256));
 }
 
+let ready;
+// Create tables on first use (once per isolate). Retries on the next request if it fails.
+function setup(env) {
+  ready ??= env.DB.batch(SCHEMA.map((q) => env.DB.prepare(q))).catch((e) => { ready = null; throw e; });
+  return ready;
+}
+
+let keys;
+// The SIGNING_KEY secret wins if set; otherwise a key is generated once and kept in the database.
+async function loadJwk(env) {
+  if (env.SIGNING_KEY) return JSON.parse(env.SIGNING_KEY);
+  const get = () => env.DB.prepare("SELECT v FROM meta WHERE k = 'signing_key'").first();
+  let row = await get();
+  if (!row) {
+    const pair = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
+    const jwk = JSON.stringify(await crypto.subtle.exportKey('jwk', pair.privateKey));
+    await env.DB.prepare("INSERT OR IGNORE INTO meta (k, v) VALUES ('signing_key', ?)").bind(jwk).run();
+    row = await get();
+  }
+  return JSON.parse(row.v);
+}
+
 async function serverKeys(env) {
-  if (!env.SIGNING_KEY) throw new Fail('SIGNING_KEY secret is not set', 500);
-  const jwk = JSON.parse(env.SIGNING_KEY);
-  const pub = { kty: jwk.kty, crv: jwk.crv, x: jwk.x, y: jwk.y };
-  return { sign: await importPrivate(jwk), verify: await importPublicJwk(pub), publicJwk: pub };
+  keys ??= loadJwk(env).then(async (jwk) => {
+    const pub = { kty: jwk.kty, crv: jwk.crv, x: jwk.x, y: jwk.y };
+    return { sign: await importPrivate(jwk), verify: await importPublicJwk(pub), publicJwk: pub };
+  }).catch((e) => { keys = null; throw e; });
+  return keys;
 }
 
 async function startSession(env, userId) {
@@ -213,6 +237,7 @@ export default {
         body = await request.json().catch(() => { throw new Fail('Bad JSON'); });
         if (!body || typeof body !== 'object') throw new Fail('Bad JSON');
       }
+      await setup(env);
       return await handler(request, env, body);
     } catch (e) {
       if (!(e instanceof Fail)) console.error(e);

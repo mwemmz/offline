@@ -28,15 +28,12 @@ With `npm run dev` running:
     npm run test:browser              # two "phones" with the network switched off
 
 ## Deploy to Cloudflare
-One-time, from a computer with Node (the build server cannot do these):
+Nothing to run by hand. Connect the repo in the Cloudflare dashboard (Workers Builds) and push.
+Cloudflare creates the D1 database on the first deploy; the Worker creates its own tables and
+server signing key the first time it is called.
 
-    npm install
-    npx wrangler login
-    npx wrangler d1 create offline-db     # copy the database_id into wrangler.jsonc, commit, push
-    npm run db:remote                     # creates the tables
-    npm run keys:remote                   # server signing secret; run once (a new key breaks loaded wallets)
-
-If the repo is connected in the Cloudflare dashboard (Workers Builds), the push then deploys it.
+Optional hardening (needs Node and `npx wrangler login`): keep the signing key out of the database with
+`npm run keys:remote` (the secret then takes priority; do it before anyone loads a wallet, a new key breaks loaded wallets).
 The worker name in `wrangler.jsonc` must match the Cloudflare project name (`offline`).
 To deploy by hand instead: `npm run deploy`.
 

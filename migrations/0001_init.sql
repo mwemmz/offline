@@ -40,3 +40,6 @@ CREATE TABLE vouchers (
 CREATE INDEX vouchers_cert ON vouchers(cert_id, seq);
 CREATE INDEX vouchers_payer ON vouchers(payer_id);
 CREATE INDEX vouchers_merchant ON vouchers(merchant_id);
+
+-- used when no SIGNING_KEY secret is set: the Worker stores a generated signing key here
+CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
