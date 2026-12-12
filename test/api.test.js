@@ -125,3 +125,131 @@ test('admin pages are for listed phones only, and money changes are audited', as
   const log = (await call('admin/audit', null, admin, 200)).audit.map((a) => a.action);
   assert.deepEqual(log.slice(0, 3), ['unblock', 'block', 'credit']);
 });
+
+// ---- Store workflow -------------------------------------------------------
+async function shopWith(name, products) {
+  const owner = await account(name);
+  await call('shop', { name, area: 'Chelston' }, owner.cookie, 200);
+  let last;
+  for (const [n, price] of products) last = await call('product', { name: n, price }, owner.cookie, 201);
+  return { owner, products: last.shop.products };
+}
+
+test('customers browse shops, favourite one, and see sold-out items', async () => {
+  const { owner, products } = await shopWith('Browse Shop', [['Bread', 1500], ['Eggs', 5500]]);
+  const customer = await account('Browser');
+  const list = await call('shops', null, customer.cookie, 200);
+  const found = list.shops.find((s) => s.id === owner.id);
+  assert.equal(found.name, 'Browse Shop');
+  assert.equal(found.items, 2);
+  assert.equal(found.fav, false);
+  await call('favorite', { shopId: owner.id, on: true }, customer.cookie, 200);
+  assert.equal((await call('shops', null, customer.cookie, 200)).shops[0].id, owner.id);   // favourites first
+
+  await call('product/update', { id: products[1].id, available: false, stock: null }, owner.cookie, 200);
+  const view = await call(`shop/view?id=${owner.id}`, null, customer.cookie, 200);
+  assert.deepEqual(view.products.map((p) => [p.name, p.soldOut]), [['Bread', false], ['Eggs', true]]);
+  await call('shop/open', { open: false }, owner.cookie, 200);
+  await call('order', { shopId: owner.id, items: [{ id: products[0].id, qty: 1 }] }, customer.cookie, 400);   // closed
+});
+
+test('an order reserves stock, moves through the queue, and is completed by the counter payment', async () => {
+  const { owner, products } = await shopWith('Order Shop', [['Bread', 1500], ['Airtime', 500]]);
+  const [bread] = products;
+  await call('product/update', { id: bread.id, available: true, stock: 3 }, owner.cookie, 200);
+  const customer = await account('Orderer');
+
+  await call('order', { shopId: owner.id, items: [{ id: bread.id, qty: 4 }] }, customer.cookie, 400);          // only 3 left
+  const placed = await call('order', { shopId: owner.id, items: [{ id: bread.id, qty: 2 }], note: 'no bag' }, customer.cookie, 201);
+  assert.equal(placed.total, 3000);
+  assert.equal((await call('me', null, owner.cookie, 200)).shop.products[0].stock, 1);
+
+  const queue = await call('orders', null, owner.cookie, 200);
+  assert.equal(queue.incoming[0].customer, 'Orderer');
+  assert.equal(queue.incoming[0].items[0].qty, 2);
+  assert.equal((await call('orders', null, customer.cookie, 200)).mine[0].shop, 'Order Shop');
+
+  await call('order/status', { id: placed.id, status: 'ready' }, customer.cookie, 400);                         // customers can only cancel
+  await call('order/status', { id: placed.id, status: 'collected' }, owner.cookie, 400);                        // only a payment can
+  await call('order/status', { id: placed.id, status: 'preparing' }, owner.cookie, 200);
+  await call('order/status', { id: placed.id, status: 'ready' }, owner.cookie, 200);
+
+  // The shop shows a code whose reference is the order number; the customer pays it.
+  const device = await newDeviceKey();
+  const loaded = await call('allowance', { amount: 5000, deviceKey: device.publicKey }, customer.cookie, 201);
+  const cert = readCert(JSON.parse(Buffer.from(unb64u(loaded.cert.split('.')[0]))));
+  const payment = await makePayment(device.privateKey, loaded.cert, {
+    certId: cert.certId, seq: 1, merchantId: owner.id, amount: 3000, requestId: `o${placed.id}`, time: Math.floor(Date.now() / 1000),
+  });
+  await call('settle', { payment }, owner.cookie, 200);
+  const after = await call('orders', null, customer.cookie, 200);
+  assert.equal(after.mine[0].status, 'collected');
+  const receipt = (await call('me', null, customer.cookie, 200)).activity[0];
+  assert.equal(receipt.items, '2 × Bread');
+  await call('order/status', { id: placed.id, status: 'cancelled' }, owner.cookie, 400);                        // already collected
+});
+
+test('cancelling an order puts stock back; a wrong amount does not complete an order', async () => {
+  const { owner, products } = await shopWith('Cancel Shop', [['Eggs', 5500]]);
+  await call('product/update', { id: products[0].id, available: true, stock: 5 }, owner.cookie, 200);
+  const customer = await account('Canceller');
+  const o = await call('order', { shopId: owner.id, items: [{ id: products[0].id, qty: 2 }] }, customer.cookie, 201);
+  assert.equal((await call('me', null, owner.cookie, 200)).shop.products[0].stock, 3);
+  await call('order/status', { id: o.id, status: 'cancelled' }, customer.cookie, 200);                        // customer may cancel a new order
+  assert.equal((await call('me', null, owner.cookie, 200)).shop.products[0].stock, 5);
+
+  const o2 = await call('order', { shopId: owner.id, items: [{ id: products[0].id, qty: 1 }] }, customer.cookie, 201);
+  const pay = await wallet(customer, 20000);
+  await call('settle', { payment: await pay(owner, 5000, 1) }, owner.cookie, 200);   // normal payment, no order reference
+  assert.equal((await call('orders', null, customer.cookie, 200)).mine.find((x) => x.id === o2.id).status, 'placed');
+});
+
+test('a helper can run the till for a shop but never sees its money', async () => {
+  const { owner } = await shopWith('Till Shop', [['Bread', 1500]]);
+  const helper = await account('Helper');
+  const customer = await account('Till Customer');
+  await call('staff/add', { phone: '0000000000' }, owner.cookie, 404);
+  const added = await call('staff/add', { phone: helper.phone }, owner.cookie, 201);
+  assert.equal(added.shop.staff[0].name, 'Helper');
+
+  const view = await call('me', null, helper.cookie, 200);
+  assert.equal(view.till.name, 'Till Shop');
+  assert.equal(view.till.products[0].name, 'Bread');
+  assert.equal(view.shop, null);
+  assert.deepEqual(Object.keys(view.till).sort(), ['area', 'isOpen', 'name', 'ownerId', 'products']);        // no balance, no staff list
+  assert.equal(view.user.name, 'Helper');                                                                      // they only see their own account
+
+  const pay = await wallet(customer, 20000);
+  const payment = await pay(owner, 1500, 1);
+  await call('settle', { payment }, helper.cookie, 200);                                                       // helper uploads for the shop
+  assert.equal(await balance(owner), 101500);
+  await call('sale/items', { hash: 'nope', items: [] }, helper.cookie, 409);
+
+  const stranger = await account('Stranger');
+  await call('settle', { payment }, stranger.cookie, 403);
+  await call('staff/remove', { userId: helper.id }, owner.cookie, 200);
+  assert.equal((await call('me', null, helper.cookie, 200)).till, null);
+  await call('close/today', null, helper.cookie, 400);
+});
+
+test('counter sale items drop stock once and feed the end-of-day close', async () => {
+  const { owner, products } = await shopWith('Close Shop', [['Bread', 1500], ['Airtime', 500]]);
+  await call('product/update', { id: products[0].id, available: true, stock: 10 }, owner.cookie, 200);
+  const customer = await account('Closer');
+  const pay = await wallet(customer, 20000);
+  const payment = await pay(owner, 3500, 1);
+  const { hash } = await call('settle', { payment }, owner.cookie, 200).then(async () => (await call('me', null, owner.cookie, 200)).activity[0]);
+  const items = [{ id: products[0].id, qty: 2 }, { id: products[1].id, qty: 1 }];
+  await call('sale/items', { hash, items }, owner.cookie, 200);
+  await call('sale/items', { hash, items }, owner.cookie, 200);                                                // repeat is harmless
+  assert.equal((await call('me', null, owner.cookie, 200)).shop.products[0].stock, 8);
+
+  const report = await call('close/today', null, owner.cookie, 200);
+  assert.equal(report.app.total, 3500);
+  assert.deepEqual(report.byProduct.map((p) => [p.name, p.qty]), [['Bread', 2], ['Airtime', 1]]);
+  assert.equal(report.closing, null);
+  const closed = await call('close', { cash: 4000, note: 'quiet day' }, owner.cookie, 201);
+  assert.equal(closed.closing.cash, 4000);
+  assert.equal(closed.recent[0].app_total, 3500);
+  await call('close', { cash: -5 }, owner.cookie, 400);
+});

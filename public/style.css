@@ -134,3 +134,25 @@ header a.pill { text-decoration:none; }
 .tag { display:inline !important; color:var(--warn) !important; font-weight:800 !important; }
 input[type=search] { margin:8px 0 4px; }
 li > span:first-child small { margin-top:1px; }
+
+/* Store workflow */
+.pair { display:flex; gap:8px; margin:10px 0 4px; } .pair button { flex:1; }
+li.order { flex-wrap:wrap; align-items:center; } li.order > span:first-child { flex:1; min-width:0; color:var(--ink); text-align:left; font-weight:800; overflow-wrap:anywhere; }
+li.order .actions { display:flex; flex-wrap:wrap; gap:8px; width:100%; margin-top:6px; }
+li.order .actions button { flex:none; }
+li small.ready { color:var(--ok); font-weight:800; }
+button.mini.primary { background:var(--acc); color:var(--accInk); box-shadow:0 4px 12px var(--glow); }
+.actions { display:flex; gap:8px; align-items:center; }
+li.editor-row { flex-wrap:wrap; align-items:center; } li.editor-row > span:first-child { flex:1; min-width:140px; text-align:left; color:var(--ink); font-weight:800; }
+li.editor-row input { width:92px; margin:0; padding:8px 10px; border-radius:12px; }
+form.inline2 { display:grid; grid-template-columns:1fr auto; gap:8px; align-items:start; margin-top:8px; }
+form.inline2 input { margin:0; } form.inline2 button { width:auto; margin:0; padding:13px 20px; }
+#staff-editor h2 { margin-top:22px; }
+#sv-products li, #day-products li { text-align:left; }
+#shops li { align-items:center; } #shops li > span:first-child { color:var(--ink); font-weight:800; text-align:left; }
+#shops li[role=button] { cursor:pointer; }
+#shop-search { margin:0 0 10px; }
+#day-dialog { max-height:92vh; overflow:auto; }
+#day-total { display:block; margin:10px 0 4px; text-align:center; }
+#day-dialog h2:last-of-type { margin-top:18px; }
+#day-form { margin-top:12px; }

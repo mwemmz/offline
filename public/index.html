@@ -45,7 +45,8 @@
 
       <nav aria-label="Main">
         <button data-tab="pay" class="on"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h18v10H3z"/><path d="M3 11h18"/></svg><span>Pay</span></button>
-        <button data-tab="receive"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0l-4-4m4 4l4-4"/><path d="M4 19h16"/></svg><span>Get paid</span></button>
+        <button data-tab="shops"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9l1.5-5h13L20 9"/><path d="M4 9v11h16V9"/><path d="M4 9c0 2 3 2 4 0 1 2 3 2 4 0 1 2 3 2 4 0 1 2 4 2 4 0"/></svg><span>Shops</span></button>
+        <button data-tab="receive"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0l-4-4m4 4l4-4"/><path d="M4 19h16"/></svg><span>Sell</span></button>
         <button data-tab="activity"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg><span>Activity</span></button>
         <button data-tab="me"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4-6 8-6s7 2 8 6"/></svg><span>Me</span></button>
       </nav>
@@ -69,6 +70,16 @@
         </div>
       </div>
 
+      <div data-panel="shops" hidden>
+        <input id="shop-search" type="search" placeholder="Search shops">
+        <div id="my-orders-card" class="card" hidden>
+          <h2>My orders</h2>
+          <ul id="my-orders"></ul>
+        </div>
+        <ul id="shops"></ul>
+        <p id="shops-empty" class="muted" hidden>No shops yet. A shop appears here once its owner sets it up in the Sell tab.</p>
+      </div>
+
       <div data-panel="receive" hidden>
         <div id="shop-setup" class="card" hidden>
           <h2>Sell from your phone</h2>
@@ -77,9 +88,19 @@
         </div>
         <div id="shop" class="card" hidden>
           <div class="row"><div><h2 id="shop-name"></h2><small id="today"></small></div><button id="shop-edit" class="mini" type="button">Edit</button></div>
+          <div class="pair" id="owner-tools">
+            <button id="open-toggle" class="mini" type="button" title="Tap to open or close the shop for orders"></button>
+            <button id="close-day" class="mini" type="button">Close the day</button>
+          </div>
+          <p id="till-note" class="muted" hidden></p>
           <ul id="products" class="products"></ul>
           <button id="charge" disabled>Charge K0.00</button>
           <button id="basket-clear" class="link" type="button">Clear</button>
+        </div>
+        <div id="queue-card" class="card" hidden>
+          <h2>Orders</h2>
+          <ul id="queue"></ul>
+          <p id="queue-empty" class="muted">No open orders.</p>
         </div>
         <form id="request-form" class="card">
           <h2>Other amount</h2>
@@ -104,6 +125,7 @@
           <button data-filter="sent" type="button">Sent</button>
           <button data-filter="received" type="button">Received</button>
           <button data-filter="problem" type="button">Problems</button>
+          <button data-filter="shop" type="button">By shop</button>
         </div>
         <ul id="list"></ul>
         <p id="empty" class="muted" hidden>Nothing here yet.</p>
@@ -143,6 +165,32 @@
     <button id="receipt-share">Share receipt</button>
     <button id="receipt-close" class="link">Close</button>
   </dialog>
+  <dialog id="shop-view">
+    <div class="row"><div><h2 id="sv-name"></h2><small id="sv-meta"></small></div><button id="sv-fav" class="mini" type="button">☆ Favourite</button></div>
+    <ul id="sv-products"></ul>
+    <label>Note for the shop (optional) <input id="sv-note" maxlength="80" placeholder="e.g. no bag"></label>
+    <button id="sv-order" disabled>Place order</button>
+    <small>You pay when you collect: the shop shows a code and you scan it, even with no network.</small>
+    <button id="sv-close" class="link" type="button">Close</button>
+  </dialog>
+  <dialog id="day-dialog">
+    <h2>Close the day</h2>
+    <small id="day-date"></small>
+    <div class="summary card">
+      <div><small>Paid in the app</small><b id="day-app"></b><small id="day-count"></small></div>
+      <div><small>Orders collected</small><b id="day-orders"></b><small id="day-cancel"></small></div>
+    </div>
+    <ul id="day-products"></ul>
+    <form id="day-form">
+      <label>Cash taken today (K, optional) <input name="cash" type="number" min="0" step="0.01" inputmode="decimal"></label>
+      <label>Note <input name="note" maxlength="120" placeholder="e.g. power cut at 3pm"></label>
+      <button>Save the day</button>
+    </form>
+    <small id="day-total"></small>
+    <h2>Earlier days</h2>
+    <ul id="day-recent"></ul>
+    <button id="day-close" class="link" type="button">Done</button>
+  </dialog>
   <dialog id="shop-dialog">
     <h2>My shop</h2>
     <form id="shop-form">
@@ -156,6 +204,15 @@
       <form id="product-form" class="inline">
         <input name="name" maxlength="30" placeholder="Name" required>
         <input name="price" type="number" min="0.01" step="0.01" inputmode="decimal" placeholder="Price K" required>
+        <button>Add</button>
+      </form>
+    </div>
+    <div id="staff-editor" hidden>
+      <h2>Helpers</h2>
+      <small>A helper charges customers and handles orders from their own phone. They never see your balance or sales.</small>
+      <ul id="staff-list"></ul>
+      <form id="staff-form" class="inline2">
+        <input name="phone" inputmode="tel" placeholder="Their phone number" required>
         <button>Add</button>
       </form>
     </div>

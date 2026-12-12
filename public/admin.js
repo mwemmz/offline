@@ -45,6 +45,7 @@ async function loadStats() {
     stat('Held in offline wallets', kwacha(s.heldNow), 'right now'),
     stat('Payments, last 24h', s.last24h.count, kwacha(s.last24h.total)),
     stat('Settled payments', paid.count + recovered.count, kwacha(paid.total + recovered.total)),
+    stat('Orders', s.orders.reduce((n, o) => n + o.count, 0), `${(s.orders.find((o) => o.status === 'collected') || { count: 0 }).count} collected`),
     stat('Needs attention', `${s.users.flagged} blocked`, `${recovered.count} recovered, ${rejected.count} rejected`),
   );
 }

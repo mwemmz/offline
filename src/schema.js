@@ -16,4 +16,18 @@ export const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS products ( id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL REFERENCES users(id), name TEXT NOT NULL, price INTEGER NOT NULL CHECK (price > 0), created_at INTEGER NOT NULL )`,
   `CREATE INDEX IF NOT EXISTS products_user ON products(user_id)`,
   `CREATE TABLE IF NOT EXISTS audit ( id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, actor_id INTEGER NOT NULL, action TEXT NOT NULL, target_id INTEGER, detail TEXT NOT NULL DEFAULT '' )`,
+  `CREATE TABLE IF NOT EXISTS orders ( id INTEGER PRIMARY KEY AUTOINCREMENT, shop_id INTEGER NOT NULL REFERENCES users(id), customer_id INTEGER NOT NULL REFERENCES users(id), items TEXT NOT NULL, total INTEGER NOT NULL, note TEXT NOT NULL DEFAULT '', status TEXT NOT NULL CHECK (status IN ('placed','preparing','ready','collected','cancelled')), paid_hash TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL )`,
+  `CREATE INDEX IF NOT EXISTS orders_shop ON orders(shop_id, status)`,
+  `CREATE INDEX IF NOT EXISTS orders_customer ON orders(customer_id)`,
+  `CREATE TABLE IF NOT EXISTS favorites ( user_id INTEGER NOT NULL, shop_id INTEGER NOT NULL, PRIMARY KEY (user_id, shop_id) )`,
+  `CREATE TABLE IF NOT EXISTS staff ( shop_id INTEGER NOT NULL, user_id INTEGER NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY (shop_id, user_id) )`,
+  `CREATE TABLE IF NOT EXISTS sale_items ( hash TEXT NOT NULL, shop_id INTEGER NOT NULL, product_id INTEGER NOT NULL, name TEXT NOT NULL, qty INTEGER NOT NULL, price INTEGER NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY (hash, product_id) )`,
+  `CREATE TABLE IF NOT EXISTS closings ( shop_id INTEGER NOT NULL, day TEXT NOT NULL, app_total INTEGER NOT NULL, app_count INTEGER NOT NULL, cash INTEGER NOT NULL DEFAULT 0, note TEXT NOT NULL DEFAULT '', closed_by INTEGER NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY (shop_id, day) )`,
+];
+
+// Columns added after the first release. Each runs once; "duplicate column" means it is already there.
+export const ALTERS = [
+  `ALTER TABLE shops ADD COLUMN is_open INTEGER NOT NULL DEFAULT 1`,
+  `ALTER TABLE products ADD COLUMN available INTEGER NOT NULL DEFAULT 1`,
+  `ALTER TABLE products ADD COLUMN stock INTEGER`,
 ];

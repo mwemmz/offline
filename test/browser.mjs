@@ -6,6 +6,7 @@ import { chromium } from 'playwright';
 const BASE = process.env.BASE || 'http://localhost:8787';
 const browser = await chromium.launch();
 const errors = [];
+const SHOP = `Bwalya Shop ${Math.floor(1000 + Math.random() * 9000)}`;   // unique, so old test data cannot interfere
 
 async function phone(name) {
   const context = await browser.newContext({ viewport: { width: 390, height: 780 } });
@@ -38,7 +39,7 @@ await customer.page.waitForFunction(() => document.querySelector('#offline').tex
 // The shop owner sets up a shop with two products while online.
 await shop.page.click('[data-tab=receive]');
 await shop.page.click('#shop-open-setup');
-await shop.page.fill('#shop-form [name=name]', 'Mama Bwalya Groceries');
+await shop.page.fill('#shop-form [name=name]', SHOP);
 await shop.page.fill('#shop-form [name=area]', 'Chelston');
 await shop.page.click('#shop-form button');
 await shop.page.waitForSelector('#product-editor:visible');
@@ -49,7 +50,7 @@ for (const [name, price] of [['Bread', '15'], ['Airtime K5', '5']]) {
   await shop.page.waitForSelector(`#product-list li:has-text("${name}")`);
 }
 await shop.page.click('#shop-close');
-assert.match(await shop.page.textContent('#shop-name'), /Mama Bwalya Groceries · Chelston/);
+assert.match(await shop.page.textContent('#shop-name'), new RegExp(`${SHOP} · Chelston`));
 
 // Network off on both phones; reload to prove the app still opens.
 for (const p of [customer, shop]) {
@@ -71,7 +72,7 @@ await shop.page.click('#code-close');
 await customer.page.click('[data-panel=pay] summary');
 await customer.page.fill('#request-text', request);
 await customer.page.click('#use-request');
-assert.match(await customer.page.textContent('#confirm-text'), /Pay K35.00 to Mama Bwalya Groceries\?/);
+assert.match(await customer.page.textContent('#confirm-text'), new RegExp(`Pay K35.00 to ${SHOP}\\?`));
 await customer.page.click('#confirm-pay');
 await customer.page.waitForSelector('#code[open]');
 const payment = await customer.page.inputValue('#code-text');
@@ -113,6 +114,69 @@ await shop.page.click('[data-filter=sent]');
 assert.equal(await shop.page.locator('#list li').count(), 0);
 await customer.page.click('[data-tab=activity]');
 assert.equal(await customer.page.textContent('#sum-out'), 'K35.00');
+
+
+// ---- Order ahead -> queue -> ready -> collected with an offline payment
+await customer.context.setOffline(false);
+await customer.page.reload();
+await customer.page.waitForSelector('#app:visible');
+await customer.page.click('[data-tab=shops]');
+await customer.page.click(`#shops li:has-text("${SHOP}")`);
+await customer.page.waitForSelector('#shop-view[open]');
+await customer.page.click('#sv-products [aria-label="Add Bread"]');
+await customer.page.click('#sv-order');
+await customer.page.waitForSelector('#toast:has-text("Order #")');
+await customer.page.waitForSelector('#my-orders li:has-text("Sent to the shop")');
+
+await shop.page.click('[data-tab=activity]');
+await shop.page.click('#sync');
+await shop.page.click('[data-tab=receive]');
+await shop.page.waitForSelector('#queue li:has-text("Customer")');
+await shop.page.click('#queue li button:has-text("Ready")');
+await shop.page.waitForSelector('#queue li:has-text("Ready to collect")');
+if (process.env.SHOT) await shop.page.screenshot({ path: `${process.env.SHOT}-queue.png` });
+await customer.page.click('[data-tab=shops]');
+await customer.page.click('[data-tab=pay]');
+await customer.page.click('[data-tab=shops]');
+await customer.page.waitForSelector('#my-orders li:has-text("Ready to collect")');
+if (process.env.SHOT) await customer.page.screenshot({ path: `${process.env.SHOT}-shops.png` });
+
+for (const p of [customer, shop]) await p.context.setOffline(true);
+await shop.page.click('#queue li button:has-text("Collect")');
+const orderRequest = await shop.page.inputValue('#code-text');
+await shop.page.click('#code-close');
+await customer.page.click('[data-tab=pay]');
+await customer.page.evaluate(() => { document.querySelector('[data-panel=pay] details').open = true; });
+await customer.page.fill('#request-text', orderRequest);
+await customer.page.click('#use-request');
+assert.match(await customer.page.textContent('#confirm-text'), new RegExp(`Pay K15.00 to ${SHOP} for order #\\d+\\?`));
+await customer.page.click('#confirm-pay');
+await customer.page.waitForSelector('#code[open]');
+const orderPayment = await customer.page.inputValue('#code-text');
+await customer.page.click('#code-close');
+await shop.page.evaluate(() => { document.querySelector('[data-panel=receive] details').open = true; });
+await shop.page.fill('#payment-text', orderPayment);
+await shop.page.click('#use-payment');
+await shop.page.waitForSelector('#toast:has-text("Accepted K15.00")');
+await shop.page.waitForSelector('#queue-empty:visible');           // collected: off the queue even before it syncs
+
+for (const p of [customer, shop]) await p.context.setOffline(false);
+await shop.page.click('[data-tab=activity]');
+await shop.page.click('[data-filter=all]');
+await shop.page.click('#sync');
+await shop.page.waitForSelector('li:has-text("+K15.00 · paid")', { timeout: 8000 }).catch(async (e) => {
+  console.log('LIST:', await shop.page.innerText('#list'), '| TOAST:', await shop.page.textContent('#toast'));
+  throw e;
+});
+await customer.page.click('[data-tab=activity]');
+await customer.page.click('#sync');
+await customer.page.waitForSelector('li:has-text("-K15.00 · paid")');
+await customer.page.click('[data-filter=shop]');
+await customer.page.waitForSelector(`#list li:has-text("${SHOP}")`);
+await customer.page.click('[data-tab=shops]');
+await customer.page.click('#my-orders li:has-text("Collected") button:has-text("Order again")');
+await customer.page.waitForSelector('#shop-view[open] li.picked');   // repeat order pre-fills the basket
+await customer.page.click('#sv-close');
 
 // A normal account is refused by the admin page.
 await customer.context.setOffline(false);

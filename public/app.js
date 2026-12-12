@@ -3,6 +3,7 @@ import {
   newDeviceKey, randomId, readCert, unb64u, makeRequest, readRequest,
   makePayment, verifyPayment, importPublicJwk,
 } from './protocol.js';
+import { initMarket } from './market.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -105,6 +106,7 @@ async function render() {
   renderActivity();
   renderShop();
   renderMe();
+  market?.render();
 }
 
 // ---- Statement: server rows plus payments still waiting to sync on this phone
@@ -121,7 +123,7 @@ async function buildEntries() {
   }
   for (const a of activity) {
     const sent = a.payer_id === user.id;
-    rows.push({ hash: a.hash, kind: sent ? 'sent' : 'received', other: sent ? a.merchant : a.payer, amount: a.amount, time: a.created_at, status: a.status, note: notes[a.hash] });
+    rows.push({ hash: a.hash, kind: sent ? 'sent' : 'received', other: sent ? a.merchant : a.payer, amount: a.amount, time: a.created_at, status: a.status, note: notes[a.hash] || a.items });
   }
   return rows.sort((x, y) => (y.time ?? 1e12) - (x.time ?? 1e12));
 }
@@ -139,6 +141,7 @@ function renderActivity() {
     .reduce((n, e) => n + e.amount, 0);
   $('sum-out').textContent = kwacha(sum('sent'));
   $('sum-in').textContent = kwacha(sum('received'));
+  if (filter === 'shop') return renderByShop();
   const shown = entries.filter((e) => filter === 'all' || (filter === 'problem'
     ? ['problem', 'rejected', 'recovered'].includes(e.status) : e.kind === filter));
   $('empty').hidden = shown.length > 0;
@@ -153,6 +156,23 @@ function renderActivity() {
     }));
     li.onclick = () => openReceipt(e);
     li.onkeydown = (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); openReceipt(e); } };
+    return li;
+  }));
+}
+
+// Payments grouped by shop (what I spent where), biggest first.
+function renderByShop() {
+  const groups = new Map();
+  for (const e of entries.filter((x) => x.kind === 'sent' && counts(x))) {
+    const g = groups.get(e.other) || { name: e.other, n: 0, total: 0 };
+    g.n += 1; g.total += e.amount; groups.set(e.other, g);
+  }
+  const rows = [...groups.values()].sort((a, b) => b.total - a.total);
+  $('empty').hidden = rows.length > 0;
+  $('list').replaceChildren(...rows.map((g) => {
+    const li = document.createElement('li');
+    li.append(Object.assign(document.createElement('span'), { textContent: g.name }),
+      Object.assign(document.createElement('span'), { textContent: `${kwacha(g.total)} · ${g.n} ${g.n === 1 ? 'payment' : 'payments'}` }));
     return li;
   }));
 }
@@ -193,27 +213,44 @@ function openReceipt(e) {
 }
 $('receipt-close').onclick = () => $('receipt').close();
 
-// ---- Shop: products, basket, today's sales
+// ---- Shop: products, basket, today's sales. Owners and helpers (till) share this screen.
+const place = () => session.shop || session.till || null;
+const soldOut = (p) => !p.available || (p.stock !== null && p.stock <= 0);
+
 function renderShop() {
-  const shop = session.shop;
+  const shop = place();
+  const owner = !!session.shop;
   $('shop-setup').hidden = !!shop;
   $('shop').hidden = !shop;
+  $('request-form').hidden = !!session.till;
   if (!shop) return;
   $('shop-name').textContent = shop.area ? `${shop.name} · ${shop.area}` : shop.name;
+  $('shop-edit').hidden = !owner;
+  $('owner-tools').hidden = !owner;
+  $('till-note').hidden = owner;
+  $('till-note').textContent = `You are working the till at ${shop.name}. Payments go to the shop.`;
+  $('open-toggle').textContent = shop.isOpen ? '● Open' : '○ Closed';
   const dayStart = new Date().setHours(0, 0, 0, 0) / 1000;
   const today = entries.filter((e) => e.kind === 'received' && counts(e) && (e.time ?? Infinity) >= dayStart);
-  $('today').textContent = `Today: ${today.length} ${today.length === 1 ? 'sale' : 'sales'} · ${kwacha(today.reduce((n, e) => n + e.amount, 0))}`;
-  for (const id of Object.keys(basket)) if (!shop.products.some((p) => String(p.id) === id)) delete basket[id];
+  // Helpers see a sale count only, never the shop's takings.
+  $('today').textContent = owner
+    ? `Today: ${today.length} ${today.length === 1 ? 'sale' : 'sales'} · ${kwacha(today.reduce((n, e) => n + e.amount, 0))}`
+    : `This phone today: ${today.length} ${today.length === 1 ? 'sale' : 'sales'}`;
+  for (const id of Object.keys(basket)) if (!shop.products.some((p) => String(p.id) === id && !soldOut(p))) delete basket[id];
   $('products').replaceChildren(...shop.products.map((p) => {
     const li = document.createElement('li');
+    const out = soldOut(p);
     const qty = basket[p.id] || 0;
     li.classList.toggle('picked', qty > 0);
     const label = document.createElement('span');
-    label.append(p.name, Object.assign(document.createElement('small'), { textContent: kwacha(p.price) }));
+    label.append(p.name, Object.assign(document.createElement('small'), {
+      textContent: kwacha(p.price) + (out ? ' · sold out' : p.stock !== null ? ` · ${p.stock} left` : ''),
+    }));
     const step = document.createElement('span');
     step.className = 'stepper';
     const mk = (text, delta, aria) => Object.assign(document.createElement('button'), {
-      type: 'button', textContent: text, ariaLabel: `${aria} ${p.name}`, onclick: () => { basket[p.id] = Math.max(0, qty + delta); renderShop(); },
+      type: 'button', textContent: text, ariaLabel: `${aria} ${p.name}`, disabled: out,
+      onclick: () => { basket[p.id] = Math.max(0, qty + delta); renderShop(); },
     });
     step.append(mk('−', -1, 'Remove'), Object.assign(document.createElement('b'), { textContent: qty }), mk('+', 1, 'Add'));
     li.append(label, step);
@@ -226,21 +263,31 @@ function renderShop() {
 }
 
 function basketSummary() {
-  const items = (session.shop?.products || []).filter((p) => basket[p.id] > 0);
+  const items = (place()?.products || []).filter((p) => basket[p.id] > 0);
   return {
     total: items.reduce((n, p) => n + p.price * basket[p.id], 0),
     note: items.map((p) => `${basket[p.id]} × ${p.name}`).join(', '),
+    items: items.map((p) => ({ id: p.id, qty: basket[p.id] })),
   };
 }
 $('basket-clear').onclick = () => { basket = {}; renderShop(); };
 
-function startRequest(amount, note = '') {
+// A request code. For an order, the reference is "o<order id>" so settling completes that order.
+function startRequest(amount, note = '', requestId = randomId(6), extra = {}) {
   if (!(amount > 0)) throw new Error('Enter an amount');
-  myRequest = { merchantId: session.user.id, name: session.shop?.name || session.user.name, amount, requestId: randomId(6), note };
+  myRequest = {
+    merchantId: place()?.ownerId ?? session.user.id, name: place()?.name || session.user.name,
+    amount, requestId, note, ...extra,
+  };
   $('waiting').hidden = false;
   showCode(`Customer scans this to pay ${kwacha(amount)}`, makeRequest(myRequest));
 }
-$('charge').onclick = guard(() => { const { total, note } = basketSummary(); startRequest(total, note); });
+$('charge').onclick = guard(() => { const { total, note, items } = basketSummary(); startRequest(total, note, randomId(6), { items }); });
+
+$('open-toggle').onclick = guard(async () => {
+  await saveSession(await api('shop/open', { open: !session.shop.isOpen }));
+  toast(session.shop.isOpen ? 'Shop is open' : 'Shop is closed. Customers cannot order ahead.');
+});
 
 // Shop editor needs a connection (products are saved on the server so every device sees them).
 function openShopEditor() {
@@ -254,16 +301,46 @@ function openShopEditor() {
 function renderProductEditor() {
   const shop = session.shop;
   $('product-editor').hidden = !shop;
+  $('staff-editor').hidden = !shop;
+  const edit = (p, patch) => guard(async () => {
+    await saveSession(await api('product/update', { id: p.id, available: p.available, stock: p.stock, ...patch }));
+    renderProductEditor();
+  });
   $('product-list').replaceChildren(...(shop?.products || []).map((p) => {
     const li = document.createElement('li');
-    li.append(Object.assign(document.createElement('span'), { textContent: `${p.name} · ${kwacha(p.price)}` }),
+    li.className = 'editor-row';
+    const stock = Object.assign(document.createElement('input'), {
+      type: 'number', min: 0, max: 9999, step: 1, inputMode: 'numeric', placeholder: 'Count', value: p.stock ?? '',
+      ariaLabel: `Stock of ${p.name}, empty for no count`,
+    });
+    stock.onchange = () => edit(p, { stock: stock.value === '' ? null : Math.max(0, Math.floor(Number(stock.value))) })();
+    const btn = (text, onclick, cls = 'mini') => Object.assign(document.createElement('button'), { type: 'button', className: cls, textContent: text, onclick, ariaLabel: `${text} ${p.name}` });
+    const name = document.createElement('span');
+    name.append(`${p.name} · ${kwacha(p.price)}`, Object.assign(document.createElement('small'), { textContent: soldOut(p) ? 'Sold out' : p.stock !== null ? `${p.stock} in stock` : 'In stock, no count' }));
+    const actions = document.createElement('span');
+    actions.className = 'actions';
+    actions.append(stock, btn(p.available ? 'Sold out' : 'Back in', edit(p, { available: !p.available })),
+      btn('Remove', guard(async () => { await saveSession(await api('product/delete', { id: p.id })); renderProductEditor(); })));
+    li.append(name, actions);
+    return li;
+  }));
+  $('staff-list').replaceChildren(...(shop?.staff || []).map((m) => {
+    const li = document.createElement('li');
+    li.append(Object.assign(document.createElement('span'), { textContent: `${m.name} · ${m.phone}` }),
       Object.assign(document.createElement('button'), {
-        type: 'button', className: 'mini', textContent: 'Remove', ariaLabel: `Remove ${p.name}`,
-        onclick: guard(async () => { await saveSession(await api('product/delete', { id: p.id })); renderProductEditor(); }),
+        type: 'button', className: 'mini', textContent: 'Remove', ariaLabel: `Remove helper ${m.name}`,
+        onclick: guard(async () => { await saveSession(await api('staff/remove', { userId: m.id })); renderProductEditor(); }),
       }));
     return li;
   }));
 }
+$('staff-form').onsubmit = guard(async (event) => {
+  const f = event.target;
+  await saveSession(await api('staff/add', { phone: f.phone.value }));
+  f.reset();
+  renderProductEditor();
+  toast('Helper added. Their Sell tab now shows your till.');
+});
 $('shop-open-setup').onclick = openShopEditor;
 $('shop-edit').onclick = openShopEditor;
 $('shop-close').onclick = () => $('shop-dialog').close();
@@ -298,6 +375,21 @@ $('limits-form').onsubmit = guard(async (event) => {
   toast('Limits saved');
 });
 
+// Tell the server which products a settled counter sale contained (drops stock, feeds the end-of-day report).
+async function sendSales() {
+  for (const sale of (await store.get(key('sales'))) || []) {
+    try {
+      await api('sale/items', sale);
+    } catch (e) {
+      if (e.offline || e.status === 409 || e.status === 401 || e.status >= 500) continue;   // not settled yet: try again later
+    }
+    await locked(async () => {
+      const list = (await store.get(key('sales'))) || [];
+      await store.set(key('sales'), list.filter((x) => x.hash !== sale.hash));
+    });
+  }
+}
+
 // Upload accepted payments (as merchant) and my own signed payments (as payer).
 async function sync() {
   if (!session || syncing) return;
@@ -322,7 +414,9 @@ async function sync() {
         }
       }
     }
+    await sendSales();
     await refresh();
+    await market.refresh();
   } finally {
     syncing = false;
   }
@@ -411,6 +505,7 @@ document.querySelector('nav').onclick = (event) => {
   if (!tab) return;
   document.querySelectorAll('nav button').forEach((b) => b.classList.toggle('on', b.dataset.tab === tab));
   document.querySelectorAll('[data-panel]').forEach((p) => (p.hidden = p.dataset.panel !== tab));
+  if (tab === 'shops') market.refresh();
 };
 
 $('load-form').onsubmit = guard(async (event) => {
@@ -431,7 +526,8 @@ $('load-form').onsubmit = guard(async (event) => {
 
 function useRequest(text) {
   pendingRequest = readRequest(text);
-  $('confirm-text').textContent = `Pay ${kwacha(pendingRequest.amount)} to ${pendingRequest.name}?`;
+  const order = market.orderFor(pendingRequest.requestId);
+  $('confirm-text').textContent = `Pay ${kwacha(pendingRequest.amount)} to ${pendingRequest.name}${order ? ` for order #${order.id}` : ''}?`;
   $('confirm').hidden = false;
 }
 $('scan-request').onclick = () => scan(guard(useRequest));
@@ -472,7 +568,7 @@ $('request-form').onsubmit = guard((event) => startRequest(toNgwee(event.target.
 // Merchant check. Needs no network.
 const acceptPayment = guard(async (text) => {
   const p = await verifyPayment(text, await importPublicJwk(session.serverKey));
-  if (!myRequest || p.voucher.requestId !== myRequest.requestId || p.voucher.merchantId !== session.user.id) {
+  if (!myRequest || p.voucher.requestId !== myRequest.requestId || p.voucher.merchantId !== myRequest.merchantId) {
     throw new Error('This payment is not for the code you are showing');
   }
   if (p.voucher.amount !== myRequest.amount) throw new Error('Wrong amount');
@@ -484,8 +580,10 @@ const acceptPayment = guard(async (text) => {
     const inbox = (await store.get(key('inbox'))) || [];
     await store.set(key('inbox'), [...inbox, { hash: p.hash, text: text.trim(), amount: p.voucher.amount, from: p.cert.name, time: p.voucher.time }]);
     await store.set(key('seen'), [...seen, id]);
+    if (myRequest.items?.length) await store.set(key('sales'), [...((await store.get(key('sales'))) || []), { hash: p.hash, items: myRequest.items }]);
     if (myRequest.note) await store.set(key('notes'), { ...((await store.get(key('notes'))) || {}), [p.hash]: myRequest.note });
   });
+  if (myRequest.orderId) await market.markCollected(myRequest.orderId);
   myRequest = null;
   basket = {};
   $('waiting').hidden = true;
@@ -511,12 +609,17 @@ $('logout').onclick = guard(async () => {
   await render();
 });
 
+const market = initMarket({
+  $, api, toast, kwacha, guard, store, key, session: () => session, startRequest,
+});
+
 window.addEventListener('online', sync);
 window.addEventListener('offline', () => setNet(false));
 setInterval(sync, 15000);
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js');
 session = (await store.get('session')) || null;
+if (session) await market.loadCached();
 setNet(navigator.onLine);
 await render();
 await (session ? sync() : refresh());

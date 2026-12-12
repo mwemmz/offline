@@ -49,8 +49,21 @@ No blockchain: a provider like a mobile money operator already keeps the ledger.
 | Admin | Phones in the `ADMIN_PHONES` var. `credit` and `flag` actions write to the `audit` table. |
 | Signing key | Stored in the `meta` table unless the `SIGNING_KEY` secret is set (the secret wins). |
 
+## Store workflow
+| Step | How it works |
+| --- | --- |
+| Order ahead | `POST /api/order` (needs a connection). Items are copied into the order at that moment, stock is reserved, and the total must fit the offline per-payment cap. |
+| Order complete | The shop shows a request code whose reference is `o<order id>`. When the payment settles, the server completes the order only if shop, customer and amount all match. |
+| Offline collect | The shop phone keeps the last copy of its orders, so it can show the code and accept the payment with no network. |
+| Stock | Orders reserve stock immediately. Counter sales report their items after they settle (`/api/sale/items`, safe to repeat), then stock drops. |
+| Helpers | `staff` table. A helper's `/api/me` has a `till` section (menu and open state) but no balance, takings or staff list. A helper may upload payments for the shop. |
+| End of day | Counts payments by the day they reached the server (Lusaka time, UTC+2). Payments still waiting on a phone are not in yet. One saved record per shop per day. |
+
 ## Known gaps before real use
 - Registration is open to anyone with the link. Fine for play money, not for a wider pilot.
 - Admin has no second factor; it relies on the admin's normal login.
 - The signing key sits in the database by default. Move it to a secret before real money.
 - Receipts are informal, not tax documents.
+- Ordering ahead and browsing need a connection. Only the payment works offline.
+- A helper can work at one shop at a time, and the owner is trusted: they can add or remove helpers freely.
+- Stock from counter sales updates only after the shop phone syncs, so it can lag during a busy offline spell.

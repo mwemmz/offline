@@ -1,4 +1,4 @@
-import { SCHEMA } from './schema.js';
+import { SCHEMA, ALTERS } from './schema.js';
 import { b64u, unb64u, randomId, signCert, verifyPayment, importPrivate, importPublicJwk } from '../public/protocol.js';
 
 const enc = new TextEncoder();
@@ -26,7 +26,12 @@ async function hashPin(pin, salt) {
 let ready;
 // Create tables on first use (once per isolate). Retries on the next request if it fails.
 function setup(env) {
-  ready ??= env.DB.batch(SCHEMA.map((q) => env.DB.prepare(q))).catch((e) => { ready = null; throw e; });
+  ready ??= (async () => {
+    await env.DB.batch(SCHEMA.map((q) => env.DB.prepare(q)));
+    for (const q of ALTERS) {
+      try { await env.DB.prepare(q).run(); } catch (e) { if (!/duplicate column/i.test(String(e))) throw e; }
+    }
+  })().catch((e) => { ready = null; throw e; });
   return ready;
 }
 
@@ -86,16 +91,23 @@ async function me(env, userId) {
   const user = await env.DB.prepare('SELECT id, phone, name, balance, flagged FROM users WHERE id = ?').bind(userId).first();
   const held = await env.DB.prepare('SELECT COALESCE(SUM(remaining), 0) AS total FROM certs WHERE user_id = ?').bind(userId).first();
   const { results } = await env.DB.prepare(
-    `SELECT v.hash, v.amount, v.status, v.created_at, v.payer_id, p.name AS payer, m.name AS merchant
+    `SELECT v.hash, v.amount, v.status, v.created_at, v.payer_id, p.name AS payer, COALESCE(ms.name, m.name) AS merchant, o.id AS order_id, o.items AS order_items
      FROM vouchers v JOIN users p ON p.id = v.payer_id JOIN users m ON m.id = v.merchant_id
+     LEFT JOIN shops ms ON ms.user_id = v.merchant_id LEFT JOIN orders o ON o.paid_hash = v.hash
      WHERE v.payer_id = ?1 OR v.merchant_id = ?1 ORDER BY v.created_at DESC LIMIT 200`).bind(userId).all();
-  const shop = await env.DB.prepare('SELECT name, area FROM shops WHERE user_id = ?').bind(userId).first();
-  const products = shop
-    ? (await env.DB.prepare('SELECT id, name, price FROM products WHERE user_id = ? ORDER BY id').bind(userId).all()).results
-    : [];
+  const shop = await env.DB.prepare('SELECT name, area, is_open FROM shops WHERE user_id = ?').bind(userId).first();
+  const work = await workShop(env, userId);
+  const sell = work && await env.DB.prepare('SELECT user_id AS ownerId, name, area, is_open FROM shops WHERE user_id = ?').bind(work.shopId).first();
+  const products = sell ? (await env.DB.prepare(
+    'SELECT id, name, price, available, stock FROM products WHERE user_id = ? ORDER BY id').bind(work.shopId).all()).results : [];
+  const staff = shop ? (await env.DB.prepare(
+    'SELECT u.id, u.name, u.phone FROM staff s JOIN users u ON u.id = s.user_id WHERE s.shop_id = ? ORDER BY s.created_at').bind(userId).all()).results : [];
+  const place = sell && { ...sell, isOpen: !!sell.is_open, products };
+  if (place) delete place.is_open;
   return {
-    user, held: held.total, serverKey: (await serverKeys(env)).publicJwk, activity: results,
-    shop: shop && { ...shop, products }, limits: await limitsFor(env, userId), isAdmin: isAdminPhone(env, user.phone),
+    user, held: held.total, serverKey: (await serverKeys(env)).publicJwk, activity: results.map(({ order_items, ...a }) => ({ ...a, items: order_items ? itemsText(JSON.parse(order_items)) : null })),
+    shop: work?.role === 'owner' ? { ...place, staff } : null, till: work?.role === 'staff' ? place : null,
+    limits: await limitsFor(env, userId), isAdmin: isAdminPhone(env, user.phone),
   };
 }
 
@@ -128,6 +140,47 @@ const whole = (v, min, max, what) => {
   if (!Number.isSafeInteger(v) || v < min || v > max) throw new Fail(`${what} must be between K${min / 100} and K${max / 100}`);
   return v;
 };
+
+const CAT = 2 * 3600;   // Lusaka is UTC+2 all year
+const dayStart = (t) => Math.floor((t + CAT) / 86400) * 86400 - CAT;
+const dayName = (t) => new Date((t + CAT) * 1000).toISOString().slice(0, 10);
+const itemsText = (items) => items.map((i) => `${i.qty} × ${i.name}`).join(', ');
+const inStock = (p) => p.available && (p.stock === null || p.stock > 0);
+
+// The shop a person works at: their own, or one they were added to as staff.
+async function workShop(env, userId) {
+  if (await env.DB.prepare('SELECT 1 FROM shops WHERE user_id = ?').bind(userId).first()) return { shopId: userId, role: 'owner' };
+  const s = await env.DB.prepare('SELECT shop_id FROM staff WHERE user_id = ? LIMIT 1').bind(userId).first();
+  return s ? { shopId: s.shop_id, role: 'staff' } : null;
+}
+const canRun = async (env, userId, shopId) => (await workShop(env, userId))?.shopId === shopId;
+
+// Put stock back (an order was cancelled or could not be completed).
+const restock = (env, items) => Promise.all(items.map((i) =>
+  env.DB.prepare('UPDATE products SET stock = stock + ? WHERE id = ? AND stock IS NOT NULL').bind(i.qty, i.id).run()));
+
+// Today's takings for a shop (counted when payments reach the server, Lusaka time).
+async function dayReport(env, shopId) {
+  const t = now(), start = dayStart(t), day = dayName(t);
+  const app = await env.DB.prepare(
+    "SELECT COUNT(*) AS count, COALESCE(SUM(amount), 0) AS total FROM vouchers WHERE merchant_id = ? AND status IN ('paid','recovered') AND created_at >= ?")
+    .bind(shopId, start).first();
+  const byProduct = new Map();
+  const add = (name, qty, price) => {
+    const r = byProduct.get(name) || { name, qty: 0, total: 0 };
+    r.qty += qty; r.total += qty * price; byProduct.set(name, r);
+  };
+  for (const r of (await env.DB.prepare('SELECT name, qty, price FROM sale_items WHERE shop_id = ? AND created_at >= ?').bind(shopId, start).all()).results) add(r.name, r.qty, r.price);
+  const orders = (await env.DB.prepare("SELECT items FROM orders WHERE shop_id = ? AND status = 'collected' AND updated_at >= ?").bind(shopId, start).all()).results;
+  for (const o of orders) for (const i of JSON.parse(o.items)) add(i.name, i.qty, i.price);
+  const cancelled = await env.DB.prepare("SELECT COUNT(*) AS n FROM orders WHERE shop_id = ? AND status = 'cancelled' AND updated_at >= ?").bind(shopId, start).first();
+  const closing = await env.DB.prepare('SELECT app_total, app_count, cash, note, created_at FROM closings WHERE shop_id = ? AND day = ?').bind(shopId, day).first();
+  const recent = (await env.DB.prepare('SELECT day, app_total, app_count, cash, note FROM closings WHERE shop_id = ? ORDER BY day DESC LIMIT 14').bind(shopId).all()).results;
+  return {
+    day, app, orders: { collected: orders.length, cancelled: cancelled.n },
+    byProduct: [...byProduct.values()].sort((a, b) => b.total - a.total), closing, recent,
+  };
+}
 
 function checkCredentials(body) {
   const phone = String(body.phone ?? '').replace(/\s/g, '');
@@ -252,6 +305,191 @@ const routes = {
     return json(await me(env, user.id));
   },
 
+  // ---- Customer side: shop directory, favourites, orders
+  async 'GET /api/shops'(request, env) {
+    const user = await currentUser(request, env);
+    const { results } = await env.DB.prepare(
+      `SELECT s.user_id AS id, s.name, s.area, s.is_open AS isOpen,
+         (SELECT COUNT(*) FROM products p WHERE p.user_id = s.user_id AND p.available = 1 AND (p.stock IS NULL OR p.stock > 0)) AS items,
+         EXISTS (SELECT 1 FROM favorites f WHERE f.user_id = ?1 AND f.shop_id = s.user_id) AS fav
+       FROM shops s WHERE s.user_id != ?1 ORDER BY fav DESC, s.name COLLATE NOCASE LIMIT 200`).bind(user.id).all();
+    return json({ shops: results.map((s) => ({ ...s, isOpen: !!s.isOpen, fav: !!s.fav })) });
+  },
+
+  async 'GET /api/shop/view'(request, env) {
+    const user = await currentUser(request, env);
+    const id = Number(new URL(request.url).searchParams.get('id'));
+    const shop = await env.DB.prepare('SELECT user_id AS id, name, area, is_open AS isOpen FROM shops WHERE user_id = ?').bind(id).first();
+    if (!shop) throw new Fail('Shop not found', 404);
+    const { results } = await env.DB.prepare('SELECT id, name, price, available, stock FROM products WHERE user_id = ? ORDER BY id').bind(id).all();
+    const fav = await env.DB.prepare('SELECT 1 FROM favorites WHERE user_id = ? AND shop_id = ?').bind(user.id, id).first();
+    return json({
+      shop: { ...shop, isOpen: !!shop.isOpen, fav: !!fav },
+      products: results.map((p) => ({ id: p.id, name: p.name, price: p.price, soldOut: !inStock(p), left: p.stock !== null && p.stock <= 5 ? p.stock : null })),
+    });
+  },
+
+  async 'POST /api/favorite'(request, env, body) {
+    const user = await currentUser(request, env);
+    const q = body.on
+      ? 'INSERT OR IGNORE INTO favorites (user_id, shop_id) VALUES (?, ?)'
+      : 'DELETE FROM favorites WHERE user_id = ? AND shop_id = ?';
+    await env.DB.prepare(q).bind(user.id, Number(body.shopId)).run();
+    return json({ ok: true });
+  },
+
+  // Order ahead. Pay when collecting: the shop shows a code for this order.
+  async 'POST /api/order'(request, env, body) {
+    const user = await currentUser(request, env);
+    const shopId = Number(body.shopId);
+    const shop = await env.DB.prepare('SELECT is_open FROM shops WHERE user_id = ?').bind(shopId).first();
+    if (!shop) throw new Fail('Shop not found', 404);
+    if (!shop.is_open) throw new Fail('This shop is closed right now');
+    if (await canRun(env, user.id, shopId)) throw new Fail('You work at this shop');
+    if (!Array.isArray(body.items) || !body.items.length || body.items.length > 20) throw new Fail('Pick at least one item');
+    const open = await env.DB.prepare("SELECT COUNT(*) AS n FROM orders WHERE customer_id = ? AND status IN ('placed','preparing','ready')").bind(user.id).first();
+    if (open.n >= 5) throw new Fail('You have 5 open orders. Collect or cancel one first.');
+
+    const wanted = new Map();
+    for (const i of body.items) {
+      const qty = Number(i.qty);
+      if (!Number.isInteger(qty) || qty < 1 || qty > 20) throw new Fail('Quantity must be 1 to 20');
+      wanted.set(Number(i.id), (wanted.get(Number(i.id)) || 0) + qty);
+    }
+    const items = [];
+    for (const [id, qty] of wanted) {
+      const p = await env.DB.prepare('SELECT id, name, price, available, stock FROM products WHERE id = ? AND user_id = ?').bind(id, shopId).first();
+      if (!p) throw new Fail('An item is no longer on the menu');
+      if (!inStock(p) || (p.stock !== null && p.stock < qty)) throw new Fail(`${p.name} is sold out or short`);
+      items.push({ id: p.id, name: p.name, price: p.price, qty });
+    }
+    const total = items.reduce((n, i) => n + i.price * i.qty, 0);
+    if (total > Number(env.MAX_PER_PAYMENT)) throw new Fail(`Orders over K${Number(env.MAX_PER_PAYMENT) / 100} cannot be paid offline. Split it in two.`);
+
+    // Reserve stock item by item; undo if one fails.
+    const taken = [];
+    for (const i of items) {
+      const r = await env.DB.prepare('UPDATE products SET stock = stock - ?1 WHERE id = ?2 AND stock IS NOT NULL AND stock >= ?1').bind(i.qty, i.id).run();
+      const tracked = await env.DB.prepare('SELECT stock FROM products WHERE id = ?').bind(i.id).first();
+      if (r.meta.changes) taken.push(i);
+      else if (tracked.stock !== null) { await restock(env, taken); throw new Fail(`${i.name} just sold out`); }
+    }
+    const row = await env.DB.prepare(
+      `INSERT INTO orders (shop_id, customer_id, items, total, note, status, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, 'placed', ?, ?) RETURNING id`)
+      .bind(shopId, user.id, JSON.stringify(items), total, text(body.note, 80), now(), now()).first();
+    return json({ id: row.id, total }, 201);
+  },
+
+  // My orders, and (for a shop owner or helper) the shop's incoming orders.
+  async 'GET /api/orders'(request, env) {
+    const user = await currentUser(request, env);
+    const parse = (o) => ({ ...o, items: JSON.parse(o.items) });
+    const mine = (await env.DB.prepare(
+      `SELECT o.id, o.shop_id AS shopId, s.name AS shop, o.items, o.total, o.note, o.status, o.created_at, o.updated_at
+       FROM orders o JOIN shops s ON s.user_id = o.shop_id WHERE o.customer_id = ? ORDER BY o.id DESC LIMIT 50`).bind(user.id).all()).results.map(parse);
+    const work = await workShop(env, user.id);
+    const incoming = work ? (await env.DB.prepare(
+      `SELECT o.id, o.customer_id AS customerId, u.name AS customer, o.items, o.total, o.note, o.status, o.created_at, o.updated_at
+       FROM orders o JOIN users u ON u.id = o.customer_id
+       WHERE o.shop_id = ?1 AND (o.status IN ('placed','preparing','ready') OR o.updated_at > ?2) ORDER BY o.id DESC LIMIT 100`)
+      .bind(work.shopId, now() - 86400).all()).results.map(parse) : [];
+    return json({ mine, incoming });
+  },
+
+  async 'POST /api/order/status'(request, env, body) {
+    const user = await currentUser(request, env);
+    const order = await env.DB.prepare('SELECT * FROM orders WHERE id = ?').bind(Number(body.id)).first();
+    if (!order) throw new Fail('Order not found', 404);
+    const next = String(body.status);
+    const isShop = await canRun(env, user.id, order.shop_id);
+    if (!isShop && order.customer_id !== user.id) throw new Fail('Not your order', 403);
+    const allowed = isShop
+      ? { placed: ['preparing', 'ready', 'cancelled'], preparing: ['ready', 'cancelled'], ready: ['cancelled'] }
+      : { placed: ['cancelled'] };
+    if (!allowed[order.status]?.includes(next)) throw new Fail(`This order is ${order.status}`);
+    const done = await env.DB.prepare('UPDATE orders SET status = ?, updated_at = ? WHERE id = ? AND status = ?')
+      .bind(next, now(), order.id, order.status).run();
+    if (done.meta.changes && next === 'cancelled') await restock(env, JSON.parse(order.items));
+    return json({ ok: true });
+  },
+
+  // ---- Shop side: open/closed, stock, helpers, sales items, end of day
+  async 'POST /api/shop/open'(request, env, body) {
+    const user = await currentUser(request, env);
+    await env.DB.prepare('UPDATE shops SET is_open = ? WHERE user_id = ?').bind(body.open ? 1 : 0, user.id).run();
+    return json(await me(env, user.id));
+  },
+
+  async 'POST /api/product/update'(request, env, body) {
+    const user = await currentUser(request, env);
+    const stock = body.stock === null || body.stock === undefined ? null : body.stock;
+    if (stock !== null && (!Number.isInteger(stock) || stock < 0 || stock > 9999)) throw new Fail('Stock must be 0 to 9999, or empty for no count');
+    await env.DB.prepare('UPDATE products SET available = ?, stock = ? WHERE id = ? AND user_id = ?')
+      .bind(body.available ? 1 : 0, stock, Number(body.id), user.id).run();
+    return json(await me(env, user.id));
+  },
+
+  async 'POST /api/staff/add'(request, env, body) {
+    const user = await currentUser(request, env);
+    if (!await env.DB.prepare('SELECT 1 FROM shops WHERE user_id = ?').bind(user.id).first()) throw new Fail('Set up your shop first');
+    const phone = String(body.phone ?? '').replace(/\s/g, '');
+    const helper = await env.DB.prepare('SELECT id FROM users WHERE phone = ?').bind(phone).first();
+    if (!helper) throw new Fail('No account with that number. Ask them to sign up first.', 404);
+    if (helper.id === user.id) throw new Fail('That is you');
+    if (await env.DB.prepare('SELECT 1 FROM shops WHERE user_id = ?').bind(helper.id).first()) throw new Fail('They run their own shop');
+    if (await env.DB.prepare('SELECT 1 FROM staff WHERE user_id = ? AND shop_id != ?').bind(helper.id, user.id).first()) throw new Fail('They already work at another shop');
+    const n = await env.DB.prepare('SELECT COUNT(*) AS n FROM staff WHERE shop_id = ?').bind(user.id).first();
+    if (n.n >= 5) throw new Fail('Up to 5 helpers');
+    await env.DB.prepare('INSERT OR IGNORE INTO staff (shop_id, user_id, created_at) VALUES (?, ?, ?)').bind(user.id, helper.id, now()).run();
+    return json(await me(env, user.id), 201);
+  },
+
+  async 'POST /api/staff/remove'(request, env, body) {
+    const user = await currentUser(request, env);
+    await env.DB.prepare('DELETE FROM staff WHERE shop_id = ? AND user_id = ?').bind(user.id, Number(body.userId)).run();
+    return json(await me(env, user.id));
+  },
+
+  // The shop phone reports which products a settled counter sale contained. Safe to repeat.
+  async 'POST /api/sale/items'(request, env, body) {
+    const user = await currentUser(request, env);
+    const work = await workShop(env, user.id);
+    if (!work) throw new Fail('No shop', 403);
+    const hash = String(body.hash ?? '');
+    const sale = await env.DB.prepare("SELECT 1 FROM vouchers WHERE hash = ? AND merchant_id = ? AND status IN ('paid','recovered')").bind(hash, work.shopId).first();
+    if (!sale) throw new Fail('That payment has not settled yet', 409);
+    if (!Array.isArray(body.items) || body.items.length > 40) throw new Fail('Bad items');
+    for (const i of body.items) {
+      const qty = Number(i.qty);
+      const p = await env.DB.prepare('SELECT id, name, price FROM products WHERE id = ? AND user_id = ?').bind(Number(i.id), work.shopId).first();
+      if (!p || !Number.isInteger(qty) || qty < 1 || qty > 99) continue;
+      const r = await env.DB.prepare('INSERT OR IGNORE INTO sale_items (hash, shop_id, product_id, name, qty, price, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+        .bind(hash, work.shopId, p.id, p.name, qty, p.price, now()).run();
+      if (r.meta.changes) await env.DB.prepare('UPDATE products SET stock = MAX(stock - ?, 0) WHERE id = ? AND stock IS NOT NULL').bind(qty, p.id).run();
+    }
+    return json({ ok: true });
+  },
+
+  async 'GET /api/close/today'(request, env) {
+    const user = await currentUser(request, env);
+    if (!await env.DB.prepare('SELECT 1 FROM shops WHERE user_id = ?').bind(user.id).first()) throw new Fail('Set up your shop first');
+    return json(await dayReport(env, user.id));
+  },
+
+  async 'POST /api/close'(request, env, body) {
+    const user = await currentUser(request, env);
+    if (!await env.DB.prepare('SELECT 1 FROM shops WHERE user_id = ?').bind(user.id).first()) throw new Fail('Set up your shop first');
+    const cash = body.cash === undefined || body.cash === '' ? 0 : body.cash;
+    if (!Number.isSafeInteger(cash) || cash < 0 || cash > 100000000) throw new Fail('Enter the cash counted, or leave it empty');
+    const r = await dayReport(env, user.id);
+    await env.DB.prepare(`INSERT INTO closings (shop_id, day, app_total, app_count, cash, note, closed_by, created_at)
+        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?1, ?7)
+        ON CONFLICT(shop_id, day) DO UPDATE SET app_total = ?3, app_count = ?4, cash = ?5, note = ?6, created_at = ?7`)
+      .bind(user.id, r.day, r.app.total, r.app.count, cash, text(body.note, 120), now()).run();
+    return json(await dayReport(env, user.id), 201);
+  },
+
   // ---- Admin (phones listed in ADMIN_PHONES)
   async 'GET /api/admin/summary'(request, env) {
     await adminUser(request, env);
@@ -261,7 +499,8 @@ const routes = {
     const byStatus = (await env.DB.prepare('SELECT status, COUNT(*) AS count, COALESCE(SUM(amount), 0) AS total FROM vouchers GROUP BY status').all()).results;
     const day = await env.DB.prepare('SELECT COUNT(*) AS count, COALESCE(SUM(amount), 0) AS total FROM vouchers WHERE created_at > ? AND status != ?').bind(t - 86400, 'rejected').first();
     const shops = await env.DB.prepare('SELECT COUNT(*) AS n FROM shops').first();
-    return json({ users, heldNow: held.total, payments: byStatus, last24h: day, shops: shops.n });
+    const orders = (await env.DB.prepare('SELECT status, COUNT(*) AS count FROM orders GROUP BY status').all()).results;
+    return json({ users, heldNow: held.total, payments: byStatus, last24h: day, shops: shops.n, orders });
   },
 
   async 'GET /api/admin/users'(request, env) {
@@ -324,7 +563,9 @@ const routes = {
       throw new Fail(e.message);
     }
     const { cert, voucher, hash } = payment;
-    if (user.id !== voucher.merchantId && user.id !== cert.payerId) throw new Fail('This payment is not yours', 403);
+    if (user.id !== voucher.merchantId && user.id !== cert.payerId && !await canRun(env, user.id, voucher.merchantId)) {
+      throw new Fail('This payment is not yours', 403);
+    }
     if (voucher.merchantId === cert.payerId) throw new Fail('You cannot pay yourself');
     if (!await env.DB.prepare('SELECT 1 FROM users WHERE id = ?').bind(voucher.merchantId).first()) {
       throw new Fail('Unknown merchant');
@@ -354,6 +595,11 @@ const routes = {
         .bind(hash, nonce, voucher.amount, voucher.merchantId),
       env.DB.prepare(`UPDATE users SET flagged = 1 WHERE id = ?3 AND ${mine} ('recovered', 'rejected'))`)
         .bind(hash, nonce, cert.payerId),
+      // A payment whose reference is "o<order id>" completes that order when shop, customer and amount all match.
+      env.DB.prepare(`UPDATE orders SET status = 'collected', paid_hash = ?1, updated_at = ?7
+          WHERE id = ?3 AND shop_id = ?4 AND customer_id = ?5 AND total = ?6 AND status IN ('placed','preparing','ready')
+            AND EXISTS (SELECT 1 FROM vouchers WHERE hash = ?1 AND nonce = ?2 AND status IN ('paid','recovered'))`)
+        .bind(hash, nonce, Number(/^o(\d+)$/.exec(voucher.requestId)?.[1] ?? 0), voucher.merchantId, cert.payerId, voucher.amount, now()),
     ]);
     const saved = await env.DB.prepare('SELECT status, amount FROM vouchers WHERE hash = ?').bind(hash).first();
     return json(saved);

@@ -11,15 +11,25 @@ Pay a merchant when neither phone has a connection. The money settles later.
 4. **Later:** whichever side gets a connection first uploads it. It is paid once, however often it is sent.
 
 ## What is in the app
-- **Pay:** load an offline wallet, scan a shop's code, pay with no network.
-- **Get paid (shop mode):** set up a shop with products and prices, tap items, charge. Works offline once the
-  shop is set up. Shows today's sales. A one-off amount is still available.
-- **Activity:** statement with this month's totals, filters (sent, received, problems) and a shareable receipt
-  for every payment, including the items sold.
-- **Me:** personal limits (most in the offline wallet, most per payment, only ever lower than the server's caps),
-  colours, log out.
-- **Admin (`/admin`):** people, money held, payments, blocked accounts, add play money, block or unblock, and an
-  audit log of every admin action.
+**Customer**
+- **Shops:** a directory of shops with search and favourites. Open a shop to see its menu (sold-out items are marked),
+  build a basket, add a note and *Place order*. You pay when you collect.
+- **My orders:** live status (sent, being prepared, ready, collected), cancel a new order, or *Order again* in one tap.
+- **Pay:** load an offline wallet, scan the shop's code, pay with no network. Works for orders and for walk-in sales.
+- **Activity:** statement with this month's totals, filters (sent, received, problems), a *By shop* view, and a shareable
+  receipt for every payment, including the items.
+- **Me:** personal limits (never higher than the server's caps), colours, log out.
+
+**Shop**
+- **Sell:** set up a shop with products and prices. Counter sales: tap items, *Charge*. It works offline.
+- **Orders queue:** incoming orders with *Start*, *Ready*, *Cancel* and *Collect K..*. *Collect* shows the code for that
+  order; when the customer's payment is accepted the order is completed, even with no network on either phone.
+- **Open/closed** switch, **stock counts** (drop on every sale and order) and a **sold-out** toggle.
+- **Close the day:** today's takings, sales by product, cash taken, a note, and a list of earlier days.
+- **Helpers:** add a helper by phone number. Their *Sell* tab becomes your till (charge and handle orders) and never shows
+  your balance, takings or edit controls.
+
+**Admin (`/admin`):** people, money held, payments, orders, blocked accounts, add play money, block/unblock, audit log.
 
 ## Run on your computer
 Needs Node 22 or newer.
@@ -61,9 +71,12 @@ On the free Workers plan, PIN hashing at login may exceed the CPU limit. If regi
 fails with error 1102, use the paid plan.
 
 ## Demo script (2 minutes)
-1. Make a customer account and a shop account (set up the shop and 2 products while online). Customer loads K200.
-2. Put both phones in aeroplane mode.
-3. Shop: *Get paid*, tap two Bread and one Airtime, *Charge*. Customer: scan, *Pay now*. Shop: scan the customer's code.
-4. Turn the network on and open *Activity*: the payment shows as paid. Tap it for the receipt.
+1. Make a customer account and a shop account. Shop: *Sell*, set up the shop, add 2 products (give one a stock count).
+   Customer: *Me* then set limits if you like, *Pay* then load K200.
+2. Customer: *Shops*, open the shop, add items, *Place order*. Shop: *Orders* shows it; tap *Start* then *Ready*.
+3. Put both phones in aeroplane mode.
+4. Shop: *Collect K..* on the order. Customer: scan, *Pay now*. Shop: scan the customer's code. The order completes.
+5. Walk-in sale: shop taps items and *Charge*, customer pays the same way.
+6. Turn the network on. *Activity* shows both payments as paid; tap one for the receipt. Shop: *Close the day*.
 
 See [docs/DESIGN.md](docs/DESIGN.md) for the stack and the limits.
