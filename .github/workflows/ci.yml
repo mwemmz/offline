@@ -1,0 +1,50 @@
+# Runs the server tests and the two-phone offline test on every push and pull request.
+# It does not deploy: Cloudflare Workers Builds deploys the main branch by itself.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run setup:local
+
+      - name: Start the Worker locally
+        run: |
+          npx wrangler dev --port 8787 > dev.log 2>&1 &
+          for i in $(seq 1 40); do
+            curl -s -o /dev/null http://localhost:8787/api/me && exit 0
+            sleep 2
+          done
+          cat dev.log
+          exit 1
+
+      - name: Server tests
+        run: npm test
+
+      - name: Two-phone offline test
+        run: |
+          npx playwright install --with-deps chromium
+          npm run test:browser
+
+      - name: Show the Worker log if something failed
+        if: failure()
+        run: cat dev.log

@@ -32,6 +32,8 @@ To try it with one computer, open a normal window and a private window, make two
 and use "Paste the code" in place of the camera.
 
 ## Tests
+GitHub Actions (`.github/workflows/ci.yml`) runs both suites on every push and pull request. It does not deploy; Cloudflare does that.
+
 With `npm run dev` running:
 
     npm test                          # server rules
