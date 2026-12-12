@@ -84,6 +84,34 @@ dialog::before { content:""; display:block; width:44px; height:5px; border-radiu
 canvas, video { width:100%; max-width:340px; height:auto; border-radius:18px; }
 #toast { position:fixed; left:14px; right:14px; bottom:96px; margin:auto; max-width:420px; padding:13px 16px; border-radius:999px; background:var(--ink); color:var(--bg); text-align:center; font-weight:700; z-index:20; animation:rise .3s var(--ease); }
 
+
+/* Shop, statement, receipts, limits */
+.row { display:flex; justify-content:space-between; align-items:flex-start; gap:10px; }
+.row h2 { margin:0; } .row small { display:block; }
+button.mini { width:auto; padding:8px 16px; margin:0; font-size:14px; background:var(--s3); color:var(--ink); box-shadow:none; flex:none; }
+button.ghost { background:var(--s2); color:var(--ink); box-shadow:none; }
+a.btn { display:block; text-align:center; padding:14px; border-radius:999px; background:var(--s2); color:var(--ink); font-weight:800; text-decoration:none; margin:12px 0 6px; }
+.muted { color:var(--mute); text-align:center; }
+li small { display:block; color:var(--mute); font-size:12px; }
+li[role=button] { cursor:pointer; } li[role=button]:active { transform:scale(.99); }
+.products li { align-items:center; transition:background .2s; } .products li.picked { background:var(--accSoft); }
+.products li span:first-child { font-weight:800; }
+.stepper { display:flex; align-items:center; gap:10px; color:var(--ink) !important; }
+.stepper b { min-width:18px; text-align:center; font-size:17px; }
+.stepper button { width:38px; height:38px; padding:0; margin:0; font-size:20px; line-height:1; background:var(--s3); color:var(--ink); box-shadow:none; }
+.summary { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+.summary b { display:block; font-size:24px; letter-spacing:-.03em; font-weight:800; }
+.chips { display:flex; gap:8px; overflow-x:auto; padding:2px 0 4px; }
+.chips button { width:auto; margin:0; padding:8px 16px; font-size:14px; background:var(--s1); color:var(--mute); box-shadow:none; flex:none; }
+.chips button.on { background:var(--acc); color:var(--accInk); box-shadow:0 6px 16px var(--glow); }
+dialog h2 { text-align:center; }
+dialog ul, dialog label, dialog dl { text-align:left; }
+dl { margin:14px 0; } dt { color:var(--mute); font-size:13px; font-weight:700; margin-top:10px; } dd { margin:2px 0 0; font-weight:700; overflow-wrap:anywhere; }
+#receipt-amount { font-size:38px; margin:4px 0; }
+form.inline { display:grid; grid-template-columns:1fr 110px auto; gap:8px; align-items:start; }
+form.inline input { margin:0; } form.inline button { width:auto; margin:0; padding:13px 18px; }
+#product-editor li { align-items:center; } #product-editor li button.mini { padding:6px 12px; }
+
 @media (min-width:700px) { dialog { margin:auto; border-radius:var(--rH); max-width:440px; } }
 @media (min-width:1024px) {
   body { padding:0 0 40px 98px; }
@@ -93,3 +121,16 @@ canvas, video { width:100%; max-width:340px; height:auto; border-radius:18px; }
   #toast { bottom:24px; }
 }
 @media (prefers-reduced-motion:reduce) { *, *::before, *::after { animation:none !important; transition:none !important; } }
+form small { display:block; margin:2px 0 12px; }
+#product-editor h2 { margin-top:22px; }
+
+/* Admin dashboard */
+body.admin { padding-bottom:40px; } body.admin header, body.admin main { max-width:760px; }
+.stats { display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:10px; margin:12px 0; }
+.stat { margin:0; padding:14px; } .stat small { display:block; } .stat b { display:block; font-size:24px; letter-spacing:-.03em; font-weight:800; margin:2px 0; }
+header a.pill { text-decoration:none; }
+.admin-row { align-items:center; flex-wrap:wrap; } .admin-row > span:first-child { flex:1; min-width:200px; color:var(--ink); text-align:left; font-weight:800; }
+.admin-row small { font-weight:600; } .actions { display:flex; gap:8px; } .actions button { white-space:nowrap; }
+.tag { display:inline !important; color:var(--warn) !important; font-weight:800 !important; }
+input[type=search] { margin:8px 0 4px; }
+li > span:first-child small { margin-top:1px; }

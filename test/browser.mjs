@@ -12,7 +12,6 @@ async function phone(name) {
   const page = await context.newPage();
   page.on('pageerror', (e) => errors.push(e.message));
   await page.goto(BASE);
-  await page.click('#auth-switch');
   await page.fill('[name=name]', name);
   await page.fill('[name=phone]', `09${Math.floor(Math.random() * 1e8).toString().padStart(8, '0')}`);
   await page.fill('[name=pin]', '123456');
@@ -25,9 +24,32 @@ async function phone(name) {
 const customer = await phone('Customer');
 const shop = await phone('Corner Shop');
 
+// Limits live on the Me tab (they apply to the next wallet load).
+await customer.page.click('[data-tab=me]');
+await customer.page.fill('#limits-form [name=wallet]', '300');
+await customer.page.fill('#limits-form [name=pay]', '100');
+await customer.page.click('#limits-form button');
+await customer.page.waitForSelector('#toast:has-text("Limits saved")');
+await customer.page.click('[data-tab=pay]');
 await customer.page.fill('#load-form input', '200');
 await customer.page.click('#load-form button');
 await customer.page.waitForFunction(() => document.querySelector('#offline').textContent === 'K200.00');
+
+// The shop owner sets up a shop with two products while online.
+await shop.page.click('[data-tab=receive]');
+await shop.page.click('#shop-open-setup');
+await shop.page.fill('#shop-form [name=name]', 'Mama Bwalya Groceries');
+await shop.page.fill('#shop-form [name=area]', 'Chelston');
+await shop.page.click('#shop-form button');
+await shop.page.waitForSelector('#product-editor:visible');
+for (const [name, price] of [['Bread', '15'], ['Airtime K5', '5']]) {
+  await shop.page.fill('#product-form [name=name]', name);
+  await shop.page.fill('#product-form [name=price]', price);
+  await shop.page.click('#product-form button');
+  await shop.page.waitForSelector(`#product-list li:has-text("${name}")`);
+}
+await shop.page.click('#shop-close');
+assert.match(await shop.page.textContent('#shop-name'), /Mama Bwalya Groceries · Chelston/);
 
 // Network off on both phones; reload to prove the app still opens.
 for (const p of [customer, shop]) {
@@ -36,15 +58,20 @@ for (const p of [customer, shop]) {
   await p.page.waitForSelector('#app:visible');
 }
 
+// Offline: two taps on Bread and one on Airtime = K35, then charge.
 await shop.page.click('[data-tab=receive]');
-await shop.page.fill('#request-form input', '35');
-await shop.page.click('#request-form button');
+await shop.page.click('[aria-label="Add Bread"]');
+await shop.page.click('[aria-label="Add Bread"]');
+await shop.page.click('[aria-label="Add Airtime K5"]');
+assert.equal(await shop.page.textContent('#charge'), 'Charge K35.00');
+await shop.page.click('#charge');
 const request = await shop.page.inputValue('#code-text');
 await shop.page.click('#code-close');
 
 await customer.page.click('[data-panel=pay] summary');
 await customer.page.fill('#request-text', request);
 await customer.page.click('#use-request');
+assert.match(await customer.page.textContent('#confirm-text'), /Pay K35.00 to Mama Bwalya Groceries\?/);
 await customer.page.click('#confirm-pay');
 await customer.page.waitForSelector('#code[open]');
 const payment = await customer.page.inputValue('#code-text');
@@ -70,6 +97,28 @@ await shop.context.setOffline(false);
 await shop.page.click('#sync');
 await shop.page.waitForSelector('li:has-text("+K35.00 · paid")');
 await shop.page.waitForFunction(() => document.querySelector('#balance').textContent === 'K1035.00');
+
+// Statement summary, receipt with the items sold, today's sales, and the filter.
+assert.equal(await shop.page.textContent('#sum-in'), 'K35.00');
+await shop.page.click('li:has-text("From Customer")');
+await shop.page.waitForSelector('#receipt[open]');
+assert.match(await shop.page.textContent('#receipt-rows'), /2 × Bread, 1 × Airtime K5/);
+if (process.env.SHOT) await shop.page.screenshot({ path: `${process.env.SHOT}-receipt.png` });
+await shop.page.click('#receipt-close');
+await shop.page.click('[data-tab=receive]');
+assert.equal(await shop.page.textContent('#today'), 'Today: 1 sale · K35.00');
+if (process.env.SHOT) await shop.page.screenshot({ path: `${process.env.SHOT}-shopscreen.png` });
+await shop.page.click('[data-tab=activity]');
+await shop.page.click('[data-filter=sent]');
+assert.equal(await shop.page.locator('#list li').count(), 0);
+await customer.page.click('[data-tab=activity]');
+assert.equal(await customer.page.textContent('#sum-out'), 'K35.00');
+
+// A normal account is refused by the admin page.
+await customer.context.setOffline(false);
+await customer.page.goto(`${BASE}/admin`);
+await customer.page.waitForSelector('#denied:visible');
+assert.match(await customer.page.textContent('#denied'), /not an admin/);
 
 assert.deepEqual(errors, []);
 console.log('browser flow passed:', request.length, 'char request,', payment.length, 'char payment code');

@@ -5,8 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "wrangler dev",
-    "setup:local": "node scripts/keys.js --local && wrangler d1 migrations apply offline-db --local",
-    "db:remote": "wrangler d1 migrations apply offline-db --remote",
+    "setup:local": "node scripts/keys.js --local",
     "keys:remote": "node scripts/keys.js | wrangler secret put SIGNING_KEY",
     "deploy": "wrangler deploy",
     "vendor": "node scripts/vendor.js",

@@ -88,9 +88,46 @@ async function me(env, userId) {
   const { results } = await env.DB.prepare(
     `SELECT v.hash, v.amount, v.status, v.created_at, v.payer_id, p.name AS payer, m.name AS merchant
      FROM vouchers v JOIN users p ON p.id = v.payer_id JOIN users m ON m.id = v.merchant_id
-     WHERE v.payer_id = ?1 OR v.merchant_id = ?1 ORDER BY v.created_at DESC LIMIT 30`).bind(userId).all();
-  return { user, held: held.total, serverKey: (await serverKeys(env)).publicJwk, activity: results };
+     WHERE v.payer_id = ?1 OR v.merchant_id = ?1 ORDER BY v.created_at DESC LIMIT 200`).bind(userId).all();
+  const shop = await env.DB.prepare('SELECT name, area FROM shops WHERE user_id = ?').bind(userId).first();
+  const products = shop
+    ? (await env.DB.prepare('SELECT id, name, price FROM products WHERE user_id = ? ORDER BY id').bind(userId).all()).results
+    : [];
+  return {
+    user, held: held.total, serverKey: (await serverKeys(env)).publicJwk, activity: results,
+    shop: shop && { ...shop, products }, limits: await limitsFor(env, userId), isAdmin: isAdminPhone(env, user.phone),
+  };
 }
+
+
+// Spending limits: each person can only lower the limits the server sets.
+async function limitsFor(env, userId) {
+  const s = await env.DB.prepare('SELECT pay_limit, wallet_limit FROM settings WHERE user_id = ?').bind(userId).first();
+  const maxPay = Number(env.MAX_PER_PAYMENT), maxWallet = Number(env.MAX_HELD);
+  return {
+    payLimit: Math.min(s?.pay_limit ?? maxPay, maxPay), walletLimit: Math.min(s?.wallet_limit ?? maxWallet, maxWallet),
+    maxPay, maxWallet,
+  };
+}
+
+const isAdminPhone = (env, phone) =>
+  String(env.ADMIN_PHONES ?? '').split(',').map((p) => p.trim()).filter(Boolean).includes(phone);
+
+async function adminUser(request, env) {
+  const user = await currentUser(request, env);
+  if (!isAdminPhone(env, user.phone)) throw new Fail('Admins only', 403);
+  return user;
+}
+
+const audit = (env, actorId, action, targetId, detail = '') =>
+  env.DB.prepare('INSERT INTO audit (at, actor_id, action, target_id, detail) VALUES (?, ?, ?, ?, ?)')
+    .bind(now(), actorId, action, targetId, detail);
+
+const text = (v, max) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
+const whole = (v, min, max, what) => {
+  if (!Number.isSafeInteger(v) || v < min || v > max) throw new Fail(`${what} must be between K${min / 100} and K${max / 100}`);
+  return v;
+};
 
 function checkCredentials(body) {
   const phone = String(body.phone ?? '').replace(/\s/g, '');
@@ -128,7 +165,7 @@ const routes = {
         await env.DB.prepare(`UPDATE users SET locked_until = CASE WHEN fails >= 4 THEN ? ELSE locked_until END,
             fails = CASE WHEN fails >= 4 THEN 0 ELSE fails + 1 END WHERE id = ?`).bind(now() + 900, user.id).run();
       }
-      throw new Fail('Wrong phone number or PIN', 401);
+      throw new Fail('Wrong phone number or PIN. New here? Tap "Create an account".', 401);
     }
     await env.DB.prepare('UPDATE users SET fails = 0 WHERE id = ?').bind(user.id).run();
     return json(await me(env, user.id), 200, await startSession(env, user.id));
@@ -154,6 +191,7 @@ const routes = {
     if (!/^[\w-]{87}$/.test(deviceKey)) throw new Fail('Bad device key');
     if (user.flagged) throw new Fail('Offline payments are blocked on this account', 403);
 
+    const limits = await limitsFor(env, user.id);
     const certId = randomId(12);
     const expires = now() + Number(env.ALLOWANCE_HOURS) * 3600;
     await env.DB.batch([
@@ -161,19 +199,118 @@ const routes = {
           SELECT ?1, ?2, ?3, ?4, ?4, ?5, ?6
           WHERE (SELECT balance FROM users WHERE id = ?2 AND flagged = 0) >= ?4
             AND (SELECT COALESCE(SUM(remaining), 0) FROM certs WHERE user_id = ?2) + ?4 <= ?7`)
-        .bind(certId, user.id, deviceKey, amount, expires, now(), Number(env.MAX_HELD)),
+        .bind(certId, user.id, deviceKey, amount, expires, now(), limits.walletLimit),
       env.DB.prepare('UPDATE users SET balance = balance - ?1 WHERE id = ?2 AND EXISTS (SELECT 1 FROM certs WHERE id = ?3)')
         .bind(amount, user.id, certId),
     ]);
     if (!await env.DB.prepare('SELECT 1 FROM certs WHERE id = ?').bind(certId).first()) {
-      throw new Fail(`Not enough balance, or over the K${Number(env.MAX_HELD) / 100} offline limit`);
+      throw new Fail(`Not enough balance, or over your K${limits.walletLimit / 100} offline limit`);
     }
     const { sign } = await serverKeys(env);
     const cert = await signCert(sign, {
       certId, payerId: user.id, name: user.name, deviceKey, limit: amount,
-      perPayment: Math.min(amount, Number(env.MAX_PER_PAYMENT)), expires,
+      perPayment: Math.min(amount, limits.payLimit), expires,
     });
     return json({ cert, ...(await me(env, user.id)) }, 201);
+  },
+
+  async 'POST /api/settings'(request, env, body) {
+    const user = await currentUser(request, env);
+    const { maxPay, maxWallet } = await limitsFor(env, user.id);
+    const pay = whole(body.payLimit, 100, maxPay, 'Most per payment');
+    const wallet = whole(body.walletLimit, 100, maxWallet, 'Most offline');
+    await env.DB.prepare(`INSERT INTO settings (user_id, pay_limit, wallet_limit) VALUES (?1, ?2, ?3)
+        ON CONFLICT(user_id) DO UPDATE SET pay_limit = ?2, wallet_limit = ?3`).bind(user.id, pay, wallet).run();
+    return json(await me(env, user.id));
+  },
+
+  async 'POST /api/shop'(request, env, body) {
+    const user = await currentUser(request, env);
+    const name = text(body.name, 24);
+    if (!name) throw new Fail('Enter a shop name');
+    await env.DB.prepare(`INSERT INTO shops (user_id, name, area) VALUES (?1, ?2, ?3)
+        ON CONFLICT(user_id) DO UPDATE SET name = ?2, area = ?3`).bind(user.id, name, text(body.area, 30)).run();
+    return json(await me(env, user.id));
+  },
+
+  async 'POST /api/product'(request, env, body) {
+    const user = await currentUser(request, env);
+    if (!await env.DB.prepare('SELECT 1 FROM shops WHERE user_id = ?').bind(user.id).first()) throw new Fail('Set up your shop first');
+    const name = text(body.name, 30);
+    if (!name) throw new Fail('Enter a product name');
+    const price = whole(body.price, 1, Number(env.MAX_PER_PAYMENT), 'Price');
+    const count = await env.DB.prepare('SELECT COUNT(*) AS n FROM products WHERE user_id = ?').bind(user.id).first();
+    if (count.n >= 40) throw new Fail('A shop can list up to 40 products');
+    await env.DB.prepare('INSERT INTO products (user_id, name, price, created_at) VALUES (?, ?, ?, ?)')
+      .bind(user.id, name, price, now()).run();
+    return json(await me(env, user.id), 201);
+  },
+
+  async 'POST /api/product/delete'(request, env, body) {
+    const user = await currentUser(request, env);
+    await env.DB.prepare('DELETE FROM products WHERE id = ? AND user_id = ?').bind(Number(body.id), user.id).run();
+    return json(await me(env, user.id));
+  },
+
+  // ---- Admin (phones listed in ADMIN_PHONES)
+  async 'GET /api/admin/summary'(request, env) {
+    await adminUser(request, env);
+    const t = now();
+    const users = await env.DB.prepare('SELECT COUNT(*) AS count, COALESCE(SUM(balance), 0) AS balance, COALESCE(SUM(flagged), 0) AS flagged FROM users').first();
+    const held = await env.DB.prepare('SELECT COALESCE(SUM(remaining), 0) AS total FROM certs WHERE expires_at > ?').bind(t).first();
+    const byStatus = (await env.DB.prepare('SELECT status, COUNT(*) AS count, COALESCE(SUM(amount), 0) AS total FROM vouchers GROUP BY status').all()).results;
+    const day = await env.DB.prepare('SELECT COUNT(*) AS count, COALESCE(SUM(amount), 0) AS total FROM vouchers WHERE created_at > ? AND status != ?').bind(t - 86400, 'rejected').first();
+    const shops = await env.DB.prepare('SELECT COUNT(*) AS n FROM shops').first();
+    return json({ users, heldNow: held.total, payments: byStatus, last24h: day, shops: shops.n });
+  },
+
+  async 'GET /api/admin/users'(request, env) {
+    await adminUser(request, env);
+    const { results } = await env.DB.prepare(
+      `SELECT u.id, u.name, u.phone, u.balance, u.flagged, u.created_at, s.name AS shop,
+              (SELECT COALESCE(SUM(remaining), 0) FROM certs c WHERE c.user_id = u.id AND c.expires_at > ?) AS held
+       FROM users u LEFT JOIN shops s ON s.user_id = u.id ORDER BY u.created_at DESC LIMIT 300`).bind(now()).all();
+    return json({ users: results });
+  },
+
+  async 'GET /api/admin/payments'(request, env) {
+    await adminUser(request, env);
+    const { results } = await env.DB.prepare(
+      `SELECT v.hash, v.amount, v.status, v.created_at, p.name AS payer, m.name AS merchant
+       FROM vouchers v JOIN users p ON p.id = v.payer_id JOIN users m ON m.id = v.merchant_id
+       ORDER BY v.created_at DESC LIMIT 150`).all();
+    return json({ payments: results });
+  },
+
+  async 'GET /api/admin/audit'(request, env) {
+    await adminUser(request, env);
+    const { results } = await env.DB.prepare(
+      `SELECT a.at, a.action, a.detail, x.name AS actor, t.name AS target FROM audit a
+       LEFT JOIN users x ON x.id = a.actor_id LEFT JOIN users t ON t.id = a.target_id ORDER BY a.id DESC LIMIT 100`).all();
+    return json({ audit: results });
+  },
+
+  // Adds play money to an account (pilot use). Always recorded in the audit log.
+  async 'POST /api/admin/credit'(request, env, body) {
+    const admin = await adminUser(request, env);
+    const amount = whole(body.amount, 100, 500000, 'Amount');
+    const done = await env.DB.batch([
+      env.DB.prepare('UPDATE users SET balance = balance + ? WHERE id = ?').bind(amount, Number(body.userId)),
+      audit(env, admin.id, 'credit', Number(body.userId), `K${amount / 100}${body.note ? ` · ${text(body.note, 80)}` : ''}`),
+    ]);
+    if (!done[0].meta.changes) throw new Fail('No such user', 404);
+    return json({ ok: true });
+  },
+
+  async 'POST /api/admin/flag'(request, env, body) {
+    const admin = await adminUser(request, env);
+    const flagged = body.flagged ? 1 : 0;
+    const done = await env.DB.batch([
+      env.DB.prepare('UPDATE users SET flagged = ? WHERE id = ?').bind(flagged, Number(body.userId)),
+      audit(env, admin.id, flagged ? 'block' : 'unblock', Number(body.userId)),
+    ]);
+    if (!done[0].meta.changes) throw new Fail('No such user', 404);
+    return json({ ok: true });
   },
 
   // Either side can upload a payment once it has a connection. Safe to repeat.

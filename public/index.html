@@ -47,7 +47,7 @@
         <button data-tab="pay" class="on"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h18v10H3z"/><path d="M3 11h18"/></svg><span>Pay</span></button>
         <button data-tab="receive"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0l-4-4m4 4l4-4"/><path d="M4 19h16"/></svg><span>Get paid</span></button>
         <button data-tab="activity"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg><span>Activity</span></button>
-        <button id="theme" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 000 18z" fill="currentColor"/></svg><span>Theme</span></button>
+        <button data-tab="me"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4-6 8-6s7 2 8 6"/></svg><span>Me</span></button>
       </nav>
 
       <div data-panel="pay">
@@ -70,7 +70,19 @@
       </div>
 
       <div data-panel="receive" hidden>
+        <div id="shop-setup" class="card" hidden>
+          <h2>Sell from your phone</h2>
+          <small>Set up a shop with your products and prices. Charging then takes two taps, even with no network.</small>
+          <button id="shop-open-setup">Set up my shop</button>
+        </div>
+        <div id="shop" class="card" hidden>
+          <div class="row"><div><h2 id="shop-name"></h2><small id="today"></small></div><button id="shop-edit" class="mini" type="button">Edit</button></div>
+          <ul id="products" class="products"></ul>
+          <button id="charge" disabled>Charge K0.00</button>
+          <button id="basket-clear" class="link" type="button">Clear</button>
+        </div>
         <form id="request-form" class="card">
+          <h2>Other amount</h2>
           <label>Amount to receive (K) <input name="amount" type="number" min="1" step="0.01" inputmode="decimal" required></label>
           <button>Show my code</button>
         </form>
@@ -83,8 +95,35 @@
       </div>
 
       <div data-panel="activity" hidden>
-        <button id="sync">Sync now</button>
+        <div class="card summary">
+          <div><small>Spent this month</small><b id="sum-out">K0.00</b></div>
+          <div><small>Received this month</small><b id="sum-in">K0.00</b></div>
+        </div>
+        <div class="chips" id="filters" role="group" aria-label="Filter">
+          <button data-filter="all" class="on" type="button">All</button>
+          <button data-filter="sent" type="button">Sent</button>
+          <button data-filter="received" type="button">Received</button>
+          <button data-filter="problem" type="button">Problems</button>
+        </div>
         <ul id="list"></ul>
+        <p id="empty" class="muted" hidden>Nothing here yet.</p>
+        <button id="sync" class="ghost">Sync now</button>
+      </div>
+
+      <div data-panel="me" hidden>
+        <form id="limits-form" class="card">
+          <h2>My limits</h2>
+          <small>Keep less money at risk if your phone is lost. Applies the next time you load your offline wallet.</small>
+          <label>Most in my offline wallet (K) <input name="wallet" type="number" min="1" step="0.01" inputmode="decimal" required></label>
+          <label>Most per payment (K) <input name="pay" type="number" min="1" step="0.01" inputmode="decimal" required></label>
+          <small id="limits-hint"></small>
+          <button>Save limits</button>
+        </form>
+        <div class="card">
+          <h2>Appearance</h2>
+          <button id="theme" type="button" class="ghost">Change colours</button>
+        </div>
+        <a id="admin-link" class="btn" href="/admin" hidden>Open admin dashboard</a>
         <button id="logout" class="link">Log out</button>
       </div>
     </section>
@@ -96,6 +135,31 @@
     <textarea id="code-text" rows="2" readonly></textarea>
     <button id="code-copy">Copy code</button>
     <button id="code-close">Done</button>
+  </dialog>
+  <dialog id="receipt">
+    <h2>Receipt</h2>
+    <p id="receipt-amount" class="big"></p>
+    <dl id="receipt-rows"></dl>
+    <button id="receipt-share">Share receipt</button>
+    <button id="receipt-close" class="link">Close</button>
+  </dialog>
+  <dialog id="shop-dialog">
+    <h2>My shop</h2>
+    <form id="shop-form">
+      <label>Shop name <input name="name" maxlength="24" required></label>
+      <label>Area (optional) <input name="area" maxlength="30" placeholder="e.g. Chelston"></label>
+      <button>Save shop</button>
+    </form>
+    <div id="product-editor" hidden>
+      <h2>Products</h2>
+      <ul id="product-list"></ul>
+      <form id="product-form" class="inline">
+        <input name="name" maxlength="30" placeholder="Name" required>
+        <input name="price" type="number" min="0.01" step="0.01" inputmode="decimal" placeholder="Price K" required>
+        <button>Add</button>
+      </form>
+    </div>
+    <button id="shop-close" class="link" type="button">Done</button>
   </dialog>
   <dialog id="scanner">
     <video id="video" playsinline muted></video>

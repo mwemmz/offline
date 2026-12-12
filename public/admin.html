@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="robots" content="noindex">
+  <title>Offline Pay admin</title>
+  <link rel="icon" href="/icon.svg">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body class="admin">
+  <header>
+    <div class="brand">
+      <div class="avatar">A</div>
+      <div><small>Offline Pay</small><strong>Admin</strong></div>
+    </div>
+    <a href="/" class="pill">← Back to app</a>
+  </header>
+  <p class="demo">Demo money only. Phone numbers shown here are personal data: keep this page to yourself.</p>
+
+  <main>
+    <p id="denied" class="warn" hidden></p>
+    <section id="dash" hidden>
+      <div class="stats" id="stats"></div>
+
+      <div class="chips" id="tabs" role="group" aria-label="Section">
+        <button data-tab="users" class="on" type="button">Users</button>
+        <button data-tab="payments" type="button">Payments</button>
+        <button data-tab="audit" type="button">Audit log</button>
+      </div>
+      <input id="search" type="search" placeholder="Search name, phone or shop" hidden>
+      <ul id="rows"></ul>
+      <p id="empty" class="muted" hidden>Nothing here yet.</p>
+      <button id="reload" class="ghost" type="button">Refresh</button>
+    </section>
+  </main>
+
+  <dialog id="credit">
+    <h2 id="credit-title">Add play money</h2>
+    <form id="credit-form">
+      <label>Amount (K) <input name="amount" type="number" min="1" max="5000" step="0.01" inputmode="decimal" required></label>
+      <label>Note (kept in the audit log) <input name="note" maxlength="80" placeholder="e.g. pilot starting money"></label>
+      <button>Add money</button>
+    </form>
+    <button id="credit-close" class="link" type="button">Cancel</button>
+  </dialog>
+  <div id="toast" role="status" hidden></div>
+  <script type="module" src="/admin.js"></script>
+</body>
+</html>

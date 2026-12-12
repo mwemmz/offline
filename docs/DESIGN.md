@@ -38,3 +38,19 @@ No blockchain: a provider like a mobile money operator already keeps the ledger.
 - Phone numbers are not verified and no NRC is collected. A provider would handle identity.
 - Both screens and cameras are needed; there is no feature phone or Bluetooth support.
 - Not security reviewed. Handling real money would need Bank of Zambia approval and a licensed partner.
+
+
+## Pilot features
+| Area | How it works |
+| --- | --- |
+| Schema | `src/schema.js`, every statement `IF NOT EXISTS`, run once per Worker start. Add tables, do not alter old ones. |
+| Shops | `shops` and `products` tables. The shop name goes into the request QR, so customers see it. The basket and item names stay on the shop phone and on the receipt. |
+| Limits | `settings` table. A person can only lower the server's `MAX_HELD` and `MAX_PER_PAYMENT`. The per-payment limit is signed into the wallet certificate, so the merchant's phone enforces it offline. |
+| Admin | Phones in the `ADMIN_PHONES` var. `credit` and `flag` actions write to the `audit` table. |
+| Signing key | Stored in the `meta` table unless the `SIGNING_KEY` secret is set (the secret wins). |
+
+## Known gaps before real use
+- Registration is open to anyone with the link. Fine for play money, not for a wider pilot.
+- Admin has no second factor; it relies on the admin's normal login.
+- The signing key sits in the database by default. Move it to a secret before real money.
+- Receipts are informal, not tax documents.

@@ -28,6 +28,9 @@ let pendingRequest;      // merchant request the customer is about to pay
 let myRequest;           // request this device is waiting to be paid for
 let registering = false;
 let syncing = false;
+let entries = [];        // statement rows for the activity list
+let filter = 'all';
+let basket = {};         // product id -> quantity
 
 function toast(text) {
   $('toast').textContent = text;
@@ -84,7 +87,7 @@ async function render() {
   $('auth').hidden = !!session;
   $('app').hidden = !session;
   if (!session) return;
-  const { user, activity } = session;
+  const { user } = session;
   const wallet = await store.get(key('wallet'));
   const live = wallet && wallet.cert.expires > seconds();
   $('who').textContent = `${user.name} · ${user.phone}`;
@@ -98,22 +101,202 @@ async function render() {
   $('ring').style.strokeDashoffset = live ? 264 * (1 - (wallet.cert.limit - wallet.spent) / wallet.cert.limit) : 264;
   $('show-last').hidden = !wallet?.last;
 
-  const inbox = (await store.get(key('inbox'))) || [];
+  entries = await buildEntries();
+  renderActivity();
+  renderShop();
+  renderMe();
+}
+
+// ---- Statement: server rows plus payments still waiting to sync on this phone
+async function buildEntries() {
+  const { user, activity } = session;
+  const notes = (await store.get(key('notes'))) || {};
   const settled = new Set(activity.map((a) => a.hash));
-  const rows = inbox.filter((p) => !settled.has(p.hash)).map((p) => [
-    `From ${p.from}`, `${kwacha(p.amount)} · ${p.error || 'waiting to sync'}`,
-  ]);
+  const rows = [];
+  for (const p of (await store.get(key('inbox'))) || []) {
+    if (!settled.has(p.hash)) rows.push({ hash: p.hash, kind: 'received', other: p.from, amount: p.amount, time: p.time, status: p.error ? 'problem' : 'pending', error: p.error, note: notes[p.hash] });
+  }
+  for (const p of (await store.get(key('outbox'))) || []) {
+    if (!settled.has(p.hash)) rows.push({ hash: p.hash, kind: 'sent', other: p.to || 'a merchant', amount: p.amount, time: p.time, status: p.error ? 'problem' : 'pending', error: p.error });
+  }
   for (const a of activity) {
     const sent = a.payer_id === user.id;
-    rows.push([sent ? `To ${a.merchant}` : `From ${a.payer}`, `${sent ? '-' : '+'}${kwacha(a.amount)} · ${a.status}`]);
+    rows.push({ hash: a.hash, kind: sent ? 'sent' : 'received', other: sent ? a.merchant : a.payer, amount: a.amount, time: a.created_at, status: a.status, note: notes[a.hash] });
   }
-  $('list').replaceChildren(...rows.map(([left, right]) => {
+  return rows.sort((x, y) => (y.time ?? 1e12) - (x.time ?? 1e12));
+}
+
+const STATUS = {
+  paid: 'Completed', pending: 'Waiting to sync', problem: 'Problem',
+  recovered: 'Completed (taken from the sender’s balance)', rejected: 'Rejected, not paid',
+};
+const counts = (e) => e.status === 'paid' || e.status === 'recovered' || e.status === 'pending';
+const when = (t) => (t ? new Date(t * 1000).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' }) : 'Not synced yet');
+
+function renderActivity() {
+  const monthStart = new Date(new Date().getFullYear(), new Date().getMonth(), 1).getTime() / 1000;
+  const sum = (kind) => entries.filter((e) => e.kind === kind && counts(e) && (e.time ?? Infinity) >= monthStart)
+    .reduce((n, e) => n + e.amount, 0);
+  $('sum-out').textContent = kwacha(sum('sent'));
+  $('sum-in').textContent = kwacha(sum('received'));
+  const shown = entries.filter((e) => filter === 'all' || (filter === 'problem'
+    ? ['problem', 'rejected', 'recovered'].includes(e.status) : e.kind === filter));
+  $('empty').hidden = shown.length > 0;
+  $('list').replaceChildren(...shown.map((e) => {
     const li = document.createElement('li');
-    li.append(Object.assign(document.createElement('span'), { textContent: left }),
-      Object.assign(document.createElement('span'), { textContent: right }));
+    li.tabIndex = 0;
+    li.setAttribute('role', 'button');
+    const left = document.createElement('span');
+    left.append(`${e.kind === 'sent' ? 'To' : 'From'} ${e.other}`, Object.assign(document.createElement('small'), { textContent: when(e.time) }));
+    li.append(left, Object.assign(document.createElement('span'), {
+      textContent: `${e.kind === 'sent' ? '-' : '+'}${kwacha(e.amount)} · ${e.status === 'paid' ? 'paid' : STATUS[e.status].split(' (')[0].toLowerCase()}`,
+    }));
+    li.onclick = () => openReceipt(e);
+    li.onkeydown = (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); openReceipt(e); } };
     return li;
   }));
 }
+
+document.querySelectorAll('#filters button').forEach((b) => {
+  b.onclick = () => {
+    filter = b.dataset.filter;
+    document.querySelectorAll('#filters button').forEach((x) => x.classList.toggle('on', x === b));
+    renderActivity();
+  };
+});
+
+function receiptText(e) {
+  const lines = [
+    `Offline Pay receipt (demo)`, `${e.kind === 'sent' ? 'Paid to' : 'Received from'}: ${e.other}`,
+    `Amount: ${kwacha(e.amount)}`, `Date: ${when(e.time)}`, `Status: ${STATUS[e.status]}`,
+  ];
+  if (e.note) lines.push(`Items: ${e.note}`);
+  lines.push(`Reference: ${e.hash.slice(0, 12)}`);
+  return lines.join('\n');
+}
+
+function openReceipt(e) {
+  $('receipt-amount').textContent = `${e.kind === 'sent' ? '-' : '+'}${kwacha(e.amount)}`;
+  const rows = [[e.kind === 'sent' ? 'Paid to' : 'Received from', e.other], ['Date', when(e.time)],
+    ['Status', e.error ? `${STATUS[e.status]}: ${e.error}` : STATUS[e.status]]];
+  if (e.note) rows.push(['Items', e.note]);
+  rows.push(['Reference', e.hash.slice(0, 12)]);
+  $('receipt-rows').replaceChildren(...rows.flatMap(([k, v]) => [
+    Object.assign(document.createElement('dt'), { textContent: k }), Object.assign(document.createElement('dd'), { textContent: v })]));
+  $('receipt-share').onclick = guard(async () => {
+    const text = receiptText(e);
+    if (navigator.share) { try { await navigator.share({ text }); } catch {} return; }
+    await navigator.clipboard.writeText(text);
+    toast('Receipt copied');
+  });
+  $('receipt').showModal();
+}
+$('receipt-close').onclick = () => $('receipt').close();
+
+// ---- Shop: products, basket, today's sales
+function renderShop() {
+  const shop = session.shop;
+  $('shop-setup').hidden = !!shop;
+  $('shop').hidden = !shop;
+  if (!shop) return;
+  $('shop-name').textContent = shop.area ? `${shop.name} · ${shop.area}` : shop.name;
+  const dayStart = new Date().setHours(0, 0, 0, 0) / 1000;
+  const today = entries.filter((e) => e.kind === 'received' && counts(e) && (e.time ?? Infinity) >= dayStart);
+  $('today').textContent = `Today: ${today.length} ${today.length === 1 ? 'sale' : 'sales'} · ${kwacha(today.reduce((n, e) => n + e.amount, 0))}`;
+  for (const id of Object.keys(basket)) if (!shop.products.some((p) => String(p.id) === id)) delete basket[id];
+  $('products').replaceChildren(...shop.products.map((p) => {
+    const li = document.createElement('li');
+    const qty = basket[p.id] || 0;
+    li.classList.toggle('picked', qty > 0);
+    const label = document.createElement('span');
+    label.append(p.name, Object.assign(document.createElement('small'), { textContent: kwacha(p.price) }));
+    const step = document.createElement('span');
+    step.className = 'stepper';
+    const mk = (text, delta, aria) => Object.assign(document.createElement('button'), {
+      type: 'button', textContent: text, ariaLabel: `${aria} ${p.name}`, onclick: () => { basket[p.id] = Math.max(0, qty + delta); renderShop(); },
+    });
+    step.append(mk('−', -1, 'Remove'), Object.assign(document.createElement('b'), { textContent: qty }), mk('+', 1, 'Add'));
+    li.append(label, step);
+    return li;
+  }));
+  const { total } = basketSummary();
+  $('charge').textContent = total ? `Charge ${kwacha(total)}` : 'Pick items to charge';
+  $('charge').disabled = !total;
+  $('basket-clear').hidden = !total;
+}
+
+function basketSummary() {
+  const items = (session.shop?.products || []).filter((p) => basket[p.id] > 0);
+  return {
+    total: items.reduce((n, p) => n + p.price * basket[p.id], 0),
+    note: items.map((p) => `${basket[p.id]} × ${p.name}`).join(', '),
+  };
+}
+$('basket-clear').onclick = () => { basket = {}; renderShop(); };
+
+function startRequest(amount, note = '') {
+  if (!(amount > 0)) throw new Error('Enter an amount');
+  myRequest = { merchantId: session.user.id, name: session.shop?.name || session.user.name, amount, requestId: randomId(6), note };
+  $('waiting').hidden = false;
+  showCode(`Customer scans this to pay ${kwacha(amount)}`, makeRequest(myRequest));
+}
+$('charge').onclick = guard(() => { const { total, note } = basketSummary(); startRequest(total, note); });
+
+// Shop editor needs a connection (products are saved on the server so every device sees them).
+function openShopEditor() {
+  if (!navigator.onLine) return toast('Connect to the internet to edit your shop');
+  const shop = session.shop;
+  $('shop-form').name.value = shop?.name || '';
+  $('shop-form').area.value = shop?.area || '';
+  renderProductEditor();
+  $('shop-dialog').showModal();
+}
+function renderProductEditor() {
+  const shop = session.shop;
+  $('product-editor').hidden = !shop;
+  $('product-list').replaceChildren(...(shop?.products || []).map((p) => {
+    const li = document.createElement('li');
+    li.append(Object.assign(document.createElement('span'), { textContent: `${p.name} · ${kwacha(p.price)}` }),
+      Object.assign(document.createElement('button'), {
+        type: 'button', className: 'mini', textContent: 'Remove', ariaLabel: `Remove ${p.name}`,
+        onclick: guard(async () => { await saveSession(await api('product/delete', { id: p.id })); renderProductEditor(); }),
+      }));
+    return li;
+  }));
+}
+$('shop-open-setup').onclick = openShopEditor;
+$('shop-edit').onclick = openShopEditor;
+$('shop-close').onclick = () => $('shop-dialog').close();
+$('shop-form').onsubmit = guard(async (event) => {
+  const f = event.target;
+  await saveSession(await api('shop', { name: f.name.value, area: f.area.value }));
+  renderProductEditor();
+  toast('Shop saved');
+});
+$('product-form').onsubmit = guard(async (event) => {
+  const f = event.target;
+  await saveSession(await api('product', { name: f.name.value, price: toNgwee(f.price.value) }));
+  f.reset();
+  renderProductEditor();
+});
+
+// ---- Me: limits and admin link
+function renderMe() {
+  const { limits, isAdmin } = session;
+  if (!limits) return;     // saved by an older version; the next sync fills it in
+  $('admin-link').hidden = !isAdmin;
+  const form = $('limits-form');
+  if (document.activeElement?.form !== form) {
+    form.wallet.value = limits.walletLimit / 100;
+    form.pay.value = limits.payLimit / 100;
+  }
+  $('limits-hint').textContent = `Highest allowed: ${kwacha(limits.maxWallet)} offline, ${kwacha(limits.maxPay)} per payment.`;
+}
+$('limits-form').onsubmit = guard(async (event) => {
+  const f = event.target;
+  await saveSession(await api('settings', { walletLimit: toNgwee(f.wallet.value), payLimit: toNgwee(f.pay.value) }));
+  toast('Limits saved');
+});
 
 // Upload accepted payments (as merchant) and my own signed payments (as payer).
 async function sync() {
@@ -197,22 +380,28 @@ async function scan(onText) {
 }
 
 // Show a message instead of failing silently.
-const guard = (fn) => async (value) => {
-  value?.preventDefault?.();
-  try { await fn(value); } catch (e) { toast(e.message); }
-};
+function guard(fn) {
+  return async (value) => {
+    value?.preventDefault?.();
+    try { await fn(value); } catch (e) { toast(e.message); }
+  };
+}
 
-$('auth-switch').onclick = () => {
-  registering = !registering;
-  $('name-row').hidden = !registering;
-  $('auth-title').textContent = registering ? 'Create an account' : 'Log in';
-  $('auth-switch').textContent = registering ? 'I already have an account' : 'Create an account';
-};
+// A device that has never had an account opens on "Create an account".
+function setMode(create) {
+  registering = create;
+  $('name-row').hidden = !create;
+  $('auth-title').textContent = create ? 'Create an account' : 'Log in';
+  $('auth-switch').textContent = create ? 'I already have an account' : 'Create an account';
+}
+try { setMode(!localStorage.getItem('hadAccount')); } catch { setMode(true); }
+$('auth-switch').onclick = () => setMode(!registering);
 
 $('auth-form').onsubmit = guard(async (event) => {
   const form = event.target;
   const body = Object.fromEntries(new FormData(form));
   await saveSession(await api(registering ? 'register' : 'login', body));
+  try { localStorage.setItem('hadAccount', '1'); } catch {}
   form.reset();
   await sync();
 });
@@ -268,7 +457,7 @@ $('confirm-pay').onclick = guard(async () => {
     // Save the spend before showing the code.
     await store.set(key('wallet'), { ...wallet, seq: voucher.seq, spent: wallet.spent + voucher.amount, last: payment });
     const outbox = (await store.get(key('outbox'))) || [];
-    await store.set(key('outbox'), [...outbox, { hash: checked.hash, text: payment, amount: voucher.amount }]);
+    await store.set(key('outbox'), [...outbox, { hash: checked.hash, text: payment, amount: voucher.amount, to: request.name, time: voucher.time }]);
     return payment;
   });
   await render();
@@ -278,13 +467,7 @@ $('confirm-pay').onclick = guard(async () => {
 
 $('show-last').onclick = guard(async () => showCode('Your last payment', (await store.get(key('wallet'))).last));
 
-$('request-form').onsubmit = guard((event) => {
-  const amount = toNgwee(event.target.amount.value);
-  if (!(amount > 0)) throw new Error('Enter an amount');
-  myRequest = { merchantId: session.user.id, name: session.user.name, amount, requestId: randomId(6) };
-  $('waiting').hidden = false;
-  showCode(`Customer scans this to pay ${kwacha(amount)}`, makeRequest(myRequest));
-});
+$('request-form').onsubmit = guard((event) => startRequest(toNgwee(event.target.amount.value)));
 
 // Merchant check. Needs no network.
 const acceptPayment = guard(async (text) => {
@@ -299,10 +482,12 @@ const acceptPayment = guard(async (text) => {
     const id = `${p.voucher.certId}:${p.voucher.seq}`;
     if (seen.includes(id)) throw new Error('This money was already used here. Do not accept it.');
     const inbox = (await store.get(key('inbox'))) || [];
-    await store.set(key('inbox'), [...inbox, { hash: p.hash, text: text.trim(), amount: p.voucher.amount, from: p.cert.name }]);
+    await store.set(key('inbox'), [...inbox, { hash: p.hash, text: text.trim(), amount: p.voucher.amount, from: p.cert.name, time: p.voucher.time }]);
     await store.set(key('seen'), [...seen, id]);
+    if (myRequest.note) await store.set(key('notes'), { ...((await store.get(key('notes'))) || {}), [p.hash]: myRequest.note });
   });
   myRequest = null;
+  basket = {};
   $('waiting').hidden = true;
   $('payment-text').value = '';
   await render();

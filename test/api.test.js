@@ -72,3 +72,56 @@ test('rejects tampering, strangers, over-limit loads and bad logins', async () =
   for (let i = 0; i < 5; i++) await call('login', { phone: a.phone, pin: '000000' }, null, 401);
   await call('login', { phone: a.phone, pin: '123456' }, null, 429);
 });
+
+test('personal limits lower the wallet size and per-payment cap, never raise them', async () => {
+  const a = await account('Careful');
+  await call('settings', { payLimit: 5000, walletLimit: 30000 }, a.cookie, 200);
+  await call('settings', { payLimit: 30000, walletLimit: 30000 }, a.cookie, 400);   // over the server maximum
+  await call('settings', { payLimit: 5000, walletLimit: 60000 }, a.cookie, 400);
+  const device = await newDeviceKey();
+  await call('allowance', { amount: 35000, deviceKey: device.publicKey }, a.cookie, 400);
+  const r = await call('allowance', { amount: 30000, deviceKey: device.publicKey }, a.cookie, 201);
+  assert.equal(readCert(JSON.parse(Buffer.from(unb64u(r.cert.split('.')[0])))).perPayment, 5000);
+  assert.equal(r.limits.payLimit, 5000);
+});
+
+test('a shop has products, and only its owner can change them', async () => {
+  const [a, b] = [await account('Mama Bwalya'), await account('Other')];
+  await call('product', { name: 'Bread', price: 1500 }, a.cookie, 400);              // no shop yet
+  const shop = await call('shop', { name: ' Mama   Bwalya Groceries ', area: 'Chelston' }, a.cookie, 200);
+  assert.equal(shop.shop.name, 'Mama Bwalya Groceries');
+  await call('product', { name: 'Bread', price: 1500 }, a.cookie, 201);
+  const list = await call('product', { name: 'Airtime K5', price: 500 }, a.cookie, 201);
+  assert.deepEqual(list.shop.products.map((p) => p.name), ['Bread', 'Airtime K5']);
+  await call('product', { name: 'Free', price: 0 }, a.cookie, 400);
+  await call('product/delete', { id: list.shop.products[0].id }, b.cookie, 200);       // someone else's: no effect
+  assert.equal((await call('me', null, a.cookie, 200)).shop.products.length, 2);
+  const after = await call('product/delete', { id: list.shop.products[0].id }, a.cookie, 200);
+  assert.deepEqual(after.shop.products.map((p) => p.name), ['Airtime K5']);
+  assert.equal((await call('me', null, b.cookie, 200)).shop, null);
+});
+
+test('admin pages are for listed phones only, and money changes are audited', async () => {
+  const user = await account('Plain');
+  for (const p of ['summary', 'users', 'payments', 'audit']) await call(`admin/${p}`, null, user.cookie, 403);
+  await call('admin/credit', { userId: user.id, amount: 1000 }, user.cookie, 403);
+  assert.equal((await call('me', null, user.cookie, 200)).isAdmin, false);
+
+  const reg = await call('register', { name: 'Boss', phone: '0970000001', pin: '123456' });
+  const admin = reg.status_code === 201 ? reg.setCookie : (await call('login', { phone: '0970000001', pin: '123456' }, null, 200)).setCookie;
+  assert.equal((await call('me', null, admin, 200)).isAdmin, true);
+  await call('admin/credit', { userId: user.id, amount: 25000, note: 'pilot top-up' }, admin, 200);
+  assert.equal(await balance(user), 125000);
+  await call('admin/credit', { userId: user.id, amount: 9999999 }, admin, 400);
+  await call('admin/flag', { userId: user.id, flagged: true }, admin, 200);
+  const device = await newDeviceKey();
+  await call('allowance', { amount: 100, deviceKey: device.publicKey }, user.cookie, 403);
+  await call('admin/flag', { userId: user.id, flagged: false }, admin, 200);
+  await call('allowance', { amount: 100, deviceKey: device.publicKey }, user.cookie, 201);
+
+  const summary = await call('admin/summary', null, admin, 200);
+  assert.ok(summary.users.count >= 2 && summary.heldNow >= 100);
+  assert.ok((await call('admin/users', null, admin, 200)).users.some((u) => u.id === user.id));
+  const log = (await call('admin/audit', null, admin, 200)).audit.map((a) => a.action);
+  assert.deepEqual(log.slice(0, 3), ['unblock', 'block', 'credit']);
+});
